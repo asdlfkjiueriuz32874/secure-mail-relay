@@ -1,0 +1,16 @@
+{
+  "listen": ":443",
+  "tls_cert": "/etc/smc-relay/tls/fullchain.pem",
+  "tls_key": "/etc/smc-relay/tls/privkey.pem",
+  "tokens": [
+    {"name": "laptop-beispiel", "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}
+  ],
+  "allowed_ports": [993, 143, 465, 587, 443],
+  "allowed_hosts": [],
+  "allow_private": false,
+  "max_per_token": 20,
+  "max_total": 500,
+  "idle_timeout": "120s",
+  "max_duration": "24h",
+  "dial_timeout": "10s"
+}

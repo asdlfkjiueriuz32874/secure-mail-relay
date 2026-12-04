@@ -1,0 +1,321 @@
+// Package relay ist der WebSocket-Tunnel (Protokoll: PROTOCOL.md).
+package relay
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/asdlfkjiueriuz32874/secure-mail-relay/internal/auth"
+	"github.com/asdlfkjiueriuz32874/secure-mail-relay/internal/target"
+)
+
+// Subprotocol ist die Protokollkennung.
+const Subprotocol = "smc-relay.v1"
+
+const (
+	maxControl   = 1024
+	maxFrame     = 64 * 1024
+	readChunk    = 32 * 1024
+	controlWait  = 10 * time.Second
+	writeTimeout = 30 * time.Second
+)
+
+// Options steuern Grenzen und Ziele.
+type Options struct {
+	Tokens      *auth.Store
+	Policy      *target.Policy
+	MaxPerToken int
+	MaxTotal    int
+	IdleTimeout time.Duration
+	MaxDuration time.Duration
+	Log         *slog.Logger
+}
+
+// Server bedient /v1/tunnel und /healthz.
+type Server struct {
+	o     Options
+	mu    sync.Mutex
+	per   map[string]int
+	total int
+}
+
+// New erzeugt den Server.
+func New(o Options) *Server {
+	if o.Log == nil {
+		o.Log = slog.Default()
+	}
+	return &Server{o: o, per: map[string]int{}}
+}
+
+// Handler liefert den HTTP-Handler.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, "ok\n")
+	})
+	mux.HandleFunc("GET /v1/tunnel", s.tunnel)
+	return mux
+}
+
+func (s *Server) acquire(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.total >= s.o.MaxTotal || s.per[name] >= s.o.MaxPerToken {
+		return false
+	}
+	s.total++
+	s.per[name]++
+	return true
+}
+
+func (s *Server) release(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.total--
+	s.per[name]--
+	if s.per[name] == 0 {
+		delete(s.per, name)
+	}
+}
+
+// Active liefert die Zahl offener Tunnel (für Tests).
+func (s *Server) Active() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.total
+}
+
+func wantsSubprotocol(r *http.Request) bool {
+	for _, v := range r.Header.Values("Sec-WebSocket-Protocol") {
+		for _, p := range strings.Split(v, ",") {
+			if strings.TrimSpace(p) == Subprotocol {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+type control struct {
+	V    int    `json:"v"`
+	Op   string `json:"op"`
+	Host string `json:"host"`
+	Port int    `json:"port"`
+}
+
+type reply struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+func connID() string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (s *Server) tunnel(w http.ResponseWriter, r *http.Request) {
+	name, ok := s.o.Tokens.Check(auth.FromRequest(r))
+	if !ok {
+		s.o.Log.Warn("abgelehnt", "grund", "token", "remote", remoteIP(r))
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !wantsSubprotocol(r) {
+		http.Error(w, "subprotocol "+Subprotocol+" required", http.StatusBadRequest)
+		return
+	}
+	if !s.acquire(name) {
+		s.o.Log.Warn("abgelehnt", "grund", "limit", "client", name)
+		http.Error(w, "too many tunnels", http.StatusTooManyRequests)
+		return
+	}
+	defer s.release(name)
+
+	var lastActivity atomic.Int64
+	touch := func() { lastActivity.Store(time.Now().UnixNano()) }
+	touch()
+	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		Subprotocols: []string{Subprotocol},
+		OnPingReceived: func(context.Context, []byte) bool {
+			touch()
+			return true
+		},
+	})
+	if err != nil {
+		return
+	}
+	defer func() { _ = c.CloseNow() }()
+	c.SetReadLimit(maxFrame)
+
+	id := connID()
+	ctx, cancel := context.WithTimeout(r.Context(), s.o.MaxDuration)
+	defer cancel()
+
+	// Steuerframe.
+	cctx, ccancel := context.WithTimeout(ctx, controlWait)
+	typ, msg, err := c.Read(cctx)
+	ccancel()
+	if err != nil {
+		return
+	}
+	var ctl control
+	dec := json.NewDecoder(strings.NewReader(string(msg)))
+	dec.DisallowUnknownFields()
+	if typ != websocket.MessageText || len(msg) > maxControl || dec.Decode(&ctl) != nil || ctl.V != 1 {
+		s.fail(ctx, c, target.ErrBad)
+		return
+	}
+	switch ctl.Op {
+	case "probe":
+		_ = s.send(ctx, c, reply{OK: true})
+		_ = c.Close(websocket.StatusNormalClosure, "")
+		return
+	case "connect":
+	default:
+		s.fail(ctx, c, target.ErrBad)
+		return
+	}
+
+	start := time.Now()
+	tcp, err := s.o.Policy.Dial(ctx, ctl.Host, ctl.Port)
+	if err != nil {
+		s.o.Log.Info("ziel abgelehnt", "id", id, "client", name, "ziel", net.JoinHostPort(ctl.Host, strconv.Itoa(ctl.Port)), "grund", err.Error())
+		s.fail(ctx, c, err)
+		return
+	}
+	defer func() { _ = tcp.Close() }()
+	if err := s.send(ctx, c, reply{OK: true}); err != nil {
+		return
+	}
+
+	var up, down atomic.Int64
+	reason := s.pump(ctx, c, tcp, touch, &lastActivity, &up, &down)
+	s.o.Log.Info("tunnel beendet",
+		"id", id, "client", name, "ziel", net.JoinHostPort(ctl.Host, strconv.Itoa(ctl.Port)),
+		"dauer", time.Since(start).Round(time.Millisecond).String(),
+		"bytes_hin", up.Load(), "bytes_zurueck", down.Load(), "grund", reason)
+}
+
+func (s *Server) pump(ctx context.Context, c *websocket.Conn, tcp net.Conn, touch func(), last *atomic.Int64, up, down *atomic.Int64) string {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan string, 3)
+
+	// Client → Ziel.
+	go func() {
+		for {
+			typ, rd, err := c.Reader(ctx)
+			if err != nil {
+				done <- "client_geschlossen"
+				return
+			}
+			touch()
+			if typ != websocket.MessageBinary {
+				_ = c.Close(websocket.StatusUnsupportedData, "binary only")
+				done <- "textframe"
+				return
+			}
+			n, err := io.Copy(tcp, rd)
+			up.Add(n)
+			if err != nil {
+				done <- "ziel_schreibfehler"
+				return
+			}
+		}
+	}()
+
+	// Ziel → Client.
+	go func() {
+		buf := make([]byte, readChunk)
+		for {
+			n, err := tcp.Read(buf)
+			if n > 0 {
+				touch()
+				wctx, wcancel := context.WithTimeout(ctx, writeTimeout)
+				werr := c.Write(wctx, websocket.MessageBinary, buf[:n])
+				wcancel()
+				if werr != nil {
+					done <- "client_schreibfehler"
+					return
+				}
+				down.Add(int64(n))
+			}
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					_ = c.Close(websocket.StatusNormalClosure, "")
+					done <- "ziel_geschlossen"
+				} else {
+					done <- "ziel_lesefehler"
+				}
+				return
+			}
+		}
+	}()
+
+	// Leerlauf und Höchstdauer.
+	go func() {
+		t := time.NewTicker(s.o.IdleTimeout / 4)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				done <- "hoechstdauer"
+				return
+			case <-t.C:
+				if time.Since(time.Unix(0, last.Load())) > s.o.IdleTimeout {
+					_ = c.Close(websocket.StatusPolicyViolation, "idle")
+					done <- "leerlauf"
+					return
+				}
+			}
+		}
+	}()
+
+	reason := <-done
+	_ = tcp.Close()
+	return reason
+}
+
+func (s *Server) send(ctx context.Context, c *websocket.Conn, r reply) error {
+	b, _ := json.Marshal(r)
+	wctx, cancel := context.WithTimeout(ctx, writeTimeout)
+	defer cancel()
+	return c.Write(wctx, websocket.MessageText, b)
+}
+
+func (s *Server) fail(ctx context.Context, c *websocket.Conn, err error) {
+	code := "dial_failed"
+	status := websocket.StatusInternalError
+	switch {
+	case errors.Is(err, target.ErrBad):
+		code, status = "bad_request", websocket.StatusPolicyViolation
+	case errors.Is(err, target.ErrForbidden):
+		code, status = "forbidden_target", websocket.StatusPolicyViolation
+	}
+	_ = s.send(ctx, c, reply{OK: false, Error: code})
+	_ = c.Close(status, code)
+}
+
+func remoteIP(r *http.Request) string {
+	h, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return ""
+	}
+	return h
+}

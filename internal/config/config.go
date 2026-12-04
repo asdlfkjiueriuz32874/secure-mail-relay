@@ -1,0 +1,117 @@
+// Package config lädt die Relay-Konfiguration (JSON) und prüft sie.
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/asdlfkjiueriuz32874/secure-mail-relay/internal/auth"
+)
+
+// Duration erlaubt Angaben wie "120s" oder "24h" in JSON.
+type Duration time.Duration
+
+func (d *Duration) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return errors.New("Dauer als Zeichenkette angeben, z. B. \"120s\"")
+	}
+	v, err := time.ParseDuration(s)
+	if err != nil || v <= 0 {
+		return fmt.Errorf("ungültige Dauer %q", s)
+	}
+	*d = Duration(v)
+	return nil
+}
+
+// Config ist die Datei-Konfiguration.
+type Config struct {
+	// Adresse, z. B. ":443" oder "127.0.0.1:8443".
+	Listen string `json:"listen"`
+	// Zertifikat und Schlüssel (PEM). Ohne beide nur Klartext-HTTP auf
+	// Loopback (für einen vorgeschalteten Reverse-Proxy mit TLS).
+	TLSCert string `json:"tls_cert"`
+	TLSKey  string `json:"tls_key"`
+
+	Tokens       []auth.Entry `json:"tokens"`
+	AllowedPorts []int        `json:"allowed_ports"`
+	AllowedHosts []string     `json:"allowed_hosts"`
+	AllowPrivate bool         `json:"allow_private"`
+
+	MaxPerToken int      `json:"max_per_token"`
+	MaxTotal    int      `json:"max_total"`
+	IdleTimeout Duration `json:"idle_timeout"`
+	MaxDuration Duration `json:"max_duration"`
+	DialTimeout Duration `json:"dial_timeout"`
+}
+
+// Standardwerte (siehe PROTOCOL.md).
+func defaults() Config {
+	return Config{
+		Listen:       ":443",
+		AllowedPorts: []int{993, 143, 465, 587, 443},
+		MaxPerToken:  20,
+		MaxTotal:     500,
+		IdleTimeout:  Duration(120 * time.Second),
+		MaxDuration:  Duration(24 * time.Hour),
+		DialTimeout:  Duration(10 * time.Second),
+	}
+}
+
+// Load liest und prüft die Datei. Unbekannte Felder sind ein Fehler
+// (Tippfehler in Sicherheitseinstellungen sollen auffallen).
+func Load(path string) (*Config, error) {
+	// Pfad kommt vom Betreiber (Startparameter), nie aus dem Netz.
+	f, err := os.Open(filepath.Clean(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	c := defaults()
+	dec := json.NewDecoder(f)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("Konfiguration: %w", err)
+	}
+	return &c, c.Validate()
+}
+
+// Validate prüft Werte und Kombinationen.
+func (c *Config) Validate() error {
+	if _, err := auth.NewStore(c.Tokens); err != nil {
+		return err
+	}
+	if len(c.AllowedPorts) == 0 {
+		return errors.New("allowed_ports ist leer")
+	}
+	for _, p := range c.AllowedPorts {
+		if p < 1 || p > 65535 {
+			return fmt.Errorf("ungültiger Port %d", p)
+		}
+	}
+	if c.MaxPerToken < 1 || c.MaxTotal < 1 || c.MaxPerToken > c.MaxTotal {
+		return errors.New("max_per_token und max_total müssen ≥ 1 sein, max_per_token ≤ max_total")
+	}
+	if time.Duration(c.IdleTimeout) < 45*time.Second {
+		return errors.New("idle_timeout mindestens 45s (Client-Ping alle 30s)")
+	}
+	if (c.TLSCert == "") != (c.TLSKey == "") {
+		return errors.New("tls_cert und tls_key nur gemeinsam")
+	}
+	if c.TLSCert == "" {
+		host, _, err := net.SplitHostPort(c.Listen)
+		if err != nil {
+			return fmt.Errorf("listen: %w", err)
+		}
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			return errors.New("ohne tls_cert/tls_key nur auf Loopback lauschen (z. B. 127.0.0.1:8080 hinter einem TLS-Reverse-Proxy)")
+		}
+	}
+	return nil
+}

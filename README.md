@@ -1,3 +1,82 @@
 # secure-mail-relay
 
-WebSocket-Relay (wss://) für den Secure Mailclient. Inhalt folgt per Pull Request.
+WebSocket-Relay (wss://) für den Secure Mailclient. Der Client kann alle
+Verbindungen (IMAP, SMTP, Kalender/Kontakte per HTTPS, Schlüsselsuche,
+Bilder) über diesen Dienst leiten. Der Relay reicht die Bytes 1:1 durch;
+die TLS-Sitzung zum Mail- bzw. DAV-Server endet erst am Zielserver. Der
+Betreiber sieht nur Ziel, Zeitpunkte und Datenmenge, nie Inhalte oder
+Zugangsdaten. Protokoll: [PROTOCOL.md](PROTOCOL.md).
+
+## Einrichten (Linux, systemd)
+
+1. Bauen: `CGO_ENABLED=0 go build -trimpath -o smc-relay ./cmd/smc-relay`
+   und nach `/usr/local/bin/` kopieren.
+2. Nutzer: `useradd --system --no-create-home smc-relay`
+3. Token je Client erzeugen:
+
+   ```sh
+   smc-relay token -name laptop-andreas
+   ```
+
+   Das Token wird nur einmal angezeigt und im Client eingetragen
+   (Einstellungen → Sicherheit → Relay). In die Konfiguration kommt nur
+   die ausgegebene Zeile mit `sha256`.
+4. Konfiguration nach `/etc/smc-relay/config.json` (Vorlage:
+   `deploy/config.example.json`), Rechte `640 root:smc-relay`.
+   TLS-Zertifikat und -Schlüssel (z. B. Let's Encrypt) nach
+   `/etc/smc-relay/tls/`, lesbar für `smc-relay`.
+5. Dienst: `deploy/smc-relay.service` nach `/etc/systemd/system/`, dann
+   `systemctl enable --now smc-relay`.
+6. Prüfen: `curl https://relay.example.org/healthz` → `ok`.
+
+## Docker
+
+```sh
+docker build -t smc-relay --build-arg VERSION=0.1.0 .
+docker run -d --name smc-relay -p 443:8443 \
+  -v /etc/smc-relay:/etc/smc-relay:ro smc-relay
+```
+
+Im Container `"listen": ":8443"` setzen (läuft ohne root).
+
+## Hinter einem Reverse-Proxy
+
+Ohne `tls_cert`/`tls_key` lauscht der Relay nur auf Loopback
+(z. B. `"listen": "127.0.0.1:8080"`). Der Proxy terminiert TLS und muss
+WebSocket-Upgrades durchreichen und lange Verbindungen erlauben
+(Leerlauf > 120 s, z. B. nginx `proxy_read_timeout 300s`).
+
+## Konfiguration
+
+| Feld | Standard | Bedeutung |
+| --- | --- | --- |
+| `listen` | `:443` | Adresse |
+| `tls_cert`, `tls_key` | – | PEM-Dateien; ohne nur Loopback |
+| `tokens` | – | `{name, sha256}` je Client |
+| `allowed_ports` | 993, 143, 465, 587, 443 | erlaubte Zielports |
+| `allowed_hosts` | alle | exakte Namen oder `*.domain` |
+| `allow_private` | `false` | private/interne Ziele erlauben |
+| `max_per_token` / `max_total` | 20 / 500 | gleichzeitige Tunnel |
+| `idle_timeout` | `120s` | ohne Frame (auch Ping) beenden |
+| `max_duration` | `24h` | Höchstdauer eines Tunnels |
+| `dial_timeout` | `10s` | TCP-Aufbau zum Ziel |
+
+Unbekannte Felder sind ein Fehler (Tippfehler fallen auf).
+
+## Sicherheit
+
+- Tokens nur als SHA-256 in der Konfiguration, Vergleich in konstanter Zeit.
+- Ziele: nur erlaubte Ports; Name wird einmal aufgelöst und die geprüfte
+  Adresse verbunden; private, Loopback-, Link-Local-, CGNAT- und
+  Multicast-Adressen sind verboten (Schutz des internen Netzes).
+- Protokoll ohne Nutzdaten, Tokens oder Kopfzeilen.
+- Keine Kompression auf dem WebSocket.
+
+## Entwicklung
+
+```sh
+go vet ./... && go test -race ./...
+```
+
+CI: gofmt, go vet, Tests mit Race-Detector, golangci-lint, gosec,
+govulncheck.
