@@ -19,7 +19,7 @@ type Duration time.Duration
 func (d *Duration) UnmarshalJSON(b []byte) error {
 	var s string
 	if err := json.Unmarshal(b, &s); err != nil {
-		return errors.New("Dauer als Zeichenkette angeben, z. B. \"120s\"")
+		return errors.New("ungültige Dauer: als Zeichenkette angeben, z. B. \"120s\"")
 	}
 	v, err := time.ParseDuration(s)
 	if err != nil || v <= 0 {
@@ -76,7 +76,7 @@ func Load(path string) (*Config, error) {
 	dec := json.NewDecoder(f)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
-		return nil, fmt.Errorf("Konfiguration: %w", err)
+		return nil, fmt.Errorf("ungültige Konfiguration: %w", err)
 	}
 	return &c, c.Validate()
 }
