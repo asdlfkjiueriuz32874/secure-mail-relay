@@ -1,0 +1,33 @@
+[Unit]
+Description=Secure Mailclient Relay (WebSocket-Tunnel)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/smc-relay serve -config /etc/smc-relay/config.json
+User=smc-relay
+Group=smc-relay
+Restart=on-failure
+RestartSec=5s
+# Port 443 ohne root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+ReadOnlyPaths=/etc/smc-relay
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

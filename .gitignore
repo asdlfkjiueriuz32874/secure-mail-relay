@@ -1,0 +1,4 @@
+/smc-relay
+/dist/
+*.pem
+config.json
