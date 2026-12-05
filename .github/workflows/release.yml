@@ -1,0 +1,199 @@
+name: Release
+
+# Versionen und Releases über H2-invent/action-compute-tag (Konzept:
+# llm-wiki, artifacts/release-tags-secure-mail-2026-12-04.md). Kein Upmerge.
+#
+# - PR gegen main (offen, aktualisiert): Vorschau-Version
+#   <letzter Tag>-<run_id> in der Zusammenfassung; kein Tag, kein Release.
+# - PR nach main gemergt: finale Version (Patch-Bump; aus release/X.Y:
+#   X.Y.0). Binaries für linux/darwin × amd64/arm64 mit eingebauter
+#   Version, SHA-256-Datei, dann Tag X.Y.Z und GitHub-Release.
+# - Manuell auf main: Vorschau-Build als Artefakte, ohne Tag.
+#
+# Schreibrecht (contents: write) nur im Release-Job; er läuft nur nach
+# einem Merge und führt keinen Projektcode aus. Kein pull_request_target.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, closed, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Finale Läufe nacheinander und nie abgebrochen; Vorschauen je PR.
+concurrency:
+  group: ${{ (github.event.action == 'closed' && github.event.pull_request.merged) && 'release-main' || format('release-preview-{0}', github.event.pull_request.number || github.run_id) }}
+  cancel-in-progress: ${{ !(github.event.action == 'closed' && github.event.pull_request.merged) }}
+
+jobs:
+  tag:
+    name: Version berechnen
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.compute.outputs.version }}
+      skip: ${{ steps.compute.outputs.skip }}
+      final: ${{ steps.meta.outputs.final }}
+      sha: ${{ steps.meta.outputs.sha }}
+    steps:
+      - name: Code auschecken (mit Tags)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Version berechnen
+        id: compute
+        uses: H2-invent/action-compute-tag@9c11e72d32cd88442c6a36712b8955f553851d03 # v2.4.0
+        with:
+          event-name: ${{ github.event_name }}
+          base-ref: ${{ github.event.pull_request.base.ref || github.ref_name }}
+          head-ref: ${{ github.event.pull_request.head.ref }}
+          pr-action: ${{ github.event.action }}
+          pr-merged: ${{ github.event.pull_request.merged }}
+
+      - name: Version prüfen und Zusammenfassung
+        id: meta
+        shell: bash
+        env:
+          VERSION: ${{ steps.compute.outputs.version }}
+          SKIP: ${{ steps.compute.outputs.skip }}
+          FINAL: ${{ github.event.action == 'closed' && github.event.pull_request.merged }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$SKIP" = "true" ]; then
+            echo "Kein Tag für dieses Ereignis." >> "$GITHUB_STEP_SUMMARY"
+            echo "final=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]] || { echo "Unerwartete Version: $VERSION"; exit 1; }
+          if [ "$FINAL" = "true" ]; then
+            [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Finale Version mit Suffix: $VERSION"; exit 1; }
+            sha="$MERGE_SHA"; kind="Finale Version (Tag und Release nach dem Build)"
+          else
+            sha="$SHA"; kind="Vorschau (kein Tag, kein Release)"
+          fi
+          { echo "final=$FINAL"; echo "sha=$sha"; } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Version: \`$VERSION\`"
+            echo
+            echo "- Art: $kind"
+            echo "- Commit: \`$sha\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Binary (${{ matrix.goos }}/${{ matrix.goarch }})
+    needs: tag
+    if: needs.tag.outputs.skip != 'true' && (needs.tag.outputs.final == 'true' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: darwin, goarch: arm64 }
+    env:
+      VERSION: ${{ needs.tag.outputs.version }}
+    steps:
+      # Nur Code von main: nach dem Merge der Merge-Commit, manuell der
+      # gewählte main-Stand (Referenz direkt aus dem Ereignis).
+      - name: Code auschecken
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Go installieren
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.x"
+
+      - name: Tests
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        run: go test -race -count=1 ./...
+
+      - name: Bauen
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          out="smc-relay-$VERSION-$GOOS-$GOARCH"
+          mkdir -p dist
+          go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "dist/$out" ./cmd/smc-relay
+          if [ "$GOOS" = linux ] && [ "$GOARCH" = amd64 ]; then
+            [ "$(./dist/$out version)" = "$VERSION" ] || { echo "Version im Binary falsch"; exit 1; }
+          fi
+
+      - name: Hochladen
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: relay-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Tag und GitHub-Release anlegen
+    needs: [tag, build]
+    if: needs.tag.outputs.final == 'true' && needs.tag.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.tag.outputs.version }}
+      SHA: ${{ needs.tag.outputs.sha }}
+    steps:
+      - name: Binaries holen
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: relay-*
+          path: dist
+          merge-multiple: true
+
+      - name: Tag und Release anlegen
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Keine finale Version: $VERSION"; exit 1; }
+          cd dist
+          count=$(ls -1 | wc -l)
+          [ "$count" -eq 4 ] || { echo "Erwartet vier Binaries, gefunden: $count"; exit 1; }
+          sha256sum -- smc-relay-* > "smc-relay-$VERSION.sha256"
+          {
+            echo "smc-relay $VERSION (Go, statisch gebaut, unsigniert)."
+            echo
+            echo "- Pull Request: #$PR"
+            echo "- Commit: $SHA"
+            echo "- Lauf: $RUN_URL"
+            echo
+            echo "Prüfen: \`sha256sum -c smc-relay-$VERSION.sha256 --ignore-missing\`"
+            echo
+            echo '```'
+            cat "smc-relay-$VERSION.sha256"
+            echo '```'
+          } > ../notes.md
+          # Legt den Tag X.Y.Z auf dem Merge-Commit an (ohne Push aus dem Runner).
+          gh release create "$VERSION" \
+            --repo "$REPO" \
+            --target "$SHA" \
+            --title "smc-relay $VERSION" \
+            --notes-file ../notes.md \
+            -- *
+          echo "### Release $VERSION angelegt" >> "$GITHUB_STEP_SUMMARY"

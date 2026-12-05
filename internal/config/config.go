@@ -48,6 +48,10 @@ type Config struct {
 	IdleTimeout Duration `json:"idle_timeout"`
 	MaxDuration Duration `json:"max_duration"`
 	DialTimeout Duration `json:"dial_timeout"`
+	// Fehlgeschlagene Anmeldungen je IP und Minute (0 = aus). Hinter einem
+	// Reverse-Proxy sehen alle Clients dieselbe IP; dann dort begrenzen
+	// und hier 0 setzen.
+	AuthFailPerMinute int `json:"auth_fail_per_minute"`
 }
 
 // Standardwerte (siehe PROTOCOL.md).
@@ -60,6 +64,8 @@ func defaults() Config {
 		IdleTimeout:  Duration(120 * time.Second),
 		MaxDuration:  Duration(24 * time.Hour),
 		DialTimeout:  Duration(10 * time.Second),
+
+		AuthFailPerMinute: 30,
 	}
 }
 
@@ -96,6 +102,9 @@ func (c *Config) Validate() error {
 	}
 	if c.MaxPerToken < 1 || c.MaxTotal < 1 || c.MaxPerToken > c.MaxTotal {
 		return errors.New("max_per_token und max_total müssen ≥ 1 sein, max_per_token ≤ max_total")
+	}
+	if c.AuthFailPerMinute < 0 || c.AuthFailPerMinute > 10000 {
+		return errors.New("auth_fail_per_minute zwischen 0 und 10000")
 	}
 	if time.Duration(c.IdleTimeout) < 45*time.Second {
 		return errors.New("idle_timeout mindestens 45s (Client-Ping alle 30s)")

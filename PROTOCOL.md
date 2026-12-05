@@ -26,7 +26,7 @@ Zeitpunkte und Datenmenge, nie Inhalte oder Zugangsdaten.
 
    - Fehlendes oder falsches Token: `401` ohne Upgrade.
    - Fehlendes Subprotokoll `smc-relay.v1`: `400` ohne Upgrade.
-   - Zu viele Verbindungen: `429` ohne Upgrade.
+   - Zu viele Verbindungen oder Fehlversuche: `429` ohne Upgrade.
 3. Erste Nachricht des Clients: **Textframe**, JSON, höchstens 1 KiB,
    innerhalb von 10 s:
 
@@ -67,6 +67,9 @@ Zeitpunkte und Datenmenge, nie Inhalte oder Zugangsdaten.
 - Höchstdauer eines Tunnels: `max_duration` (Standard 24 h).
 - Gleichzeitige Tunnel je Token (`max_per_token`, Standard 20) und
   insgesamt (`max_total`, Standard 500).
+- Fehlgeschlagene Anmeldungen je Absender-IP (`auth_fail_per_minute`,
+  Standard 30 je Minute): danach `429 Too Many Requests` bis zum Ende der
+  Minute, ohne das Token zu prüfen.
 
 ## Zielprüfung
 

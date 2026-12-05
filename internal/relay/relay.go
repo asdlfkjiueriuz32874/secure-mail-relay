@@ -42,7 +42,22 @@ type Options struct {
 	MaxTotal    int
 	IdleTimeout time.Duration
 	MaxDuration time.Duration
-	Log         *slog.Logger
+	// AuthFailPerMinute: fehlgeschlagene Anmeldungen je Absender-IP und
+	// Minute, danach 429 bis zum Ende der Minute (auch mit gültigem
+	// Token). 0 schaltet die Grenze ab.
+	AuthFailPerMinute int
+	Log               *slog.Logger
+	// Now ersetzt die Uhr (Tests).
+	Now func() time.Time
+}
+
+// maxFailEntries begrenzt den Speicher der Fehlversuche; abgelaufene
+// Einträge werden dann entfernt.
+const maxFailEntries = 10000
+
+type failWindow struct {
+	start time.Time
+	count int
 }
 
 // Server bedient /v1/tunnel und /healthz.
@@ -51,6 +66,7 @@ type Server struct {
 	mu    sync.Mutex
 	per   map[string]int
 	total int
+	fails map[string]*failWindow
 }
 
 // New erzeugt den Server.
@@ -58,7 +74,10 @@ func New(o Options) *Server {
 	if o.Log == nil {
 		o.Log = slog.Default()
 	}
-	return &Server{o: o, per: map[string]int{}}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	return &Server{o: o, per: map[string]int{}, fails: map[string]*failWindow{}}
 }
 
 // Handler liefert den HTTP-Handler.
@@ -91,6 +110,51 @@ func (s *Server) release(name string) {
 	if s.per[name] == 0 {
 		delete(s.per, name)
 	}
+}
+
+// blocked meldet, ob die IP ihre Fehlversuche dieser Minute aufgebraucht hat.
+func (s *Server) blocked(ip string) bool {
+	if s.o.AuthFailPerMinute <= 0 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := s.fails[ip]
+	if f == nil {
+		return false
+	}
+	if s.o.Now().Sub(f.start) >= time.Minute {
+		delete(s.fails, ip)
+		return false
+	}
+	return f.count >= s.o.AuthFailPerMinute
+}
+
+// failed zählt einen Fehlversuch der IP.
+func (s *Server) failed(ip string) {
+	if s.o.AuthFailPerMinute <= 0 {
+		return
+	}
+	now := s.o.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.fails) >= maxFailEntries {
+		for k, f := range s.fails {
+			if now.Sub(f.start) >= time.Minute {
+				delete(s.fails, k)
+			}
+		}
+	}
+	f := s.fails[ip]
+	if f == nil || now.Sub(f.start) >= time.Minute {
+		if f == nil && len(s.fails) >= maxFailEntries {
+			// Voll mit frischen Einträgen: diese IP nicht mehr erfassen.
+			return
+		}
+		s.fails[ip] = &failWindow{start: now, count: 1}
+		return
+	}
+	f.count++
 }
 
 // Active liefert die Zahl offener Tunnel (für Tests).
@@ -130,9 +194,16 @@ func connID() string {
 }
 
 func (s *Server) tunnel(w http.ResponseWriter, r *http.Request) {
+	ip := remoteIP(r)
+	if s.blocked(ip) {
+		s.o.Log.Warn("abgelehnt", "grund", "anmeldeversuche", "remote", ip)
+		http.Error(w, "too many failed attempts", http.StatusTooManyRequests)
+		return
+	}
 	name, ok := s.o.Tokens.Check(auth.FromRequest(r))
 	if !ok {
-		s.o.Log.Warn("abgelehnt", "grund", "token", "remote", remoteIP(r))
+		s.failed(ip)
+		s.o.Log.Warn("abgelehnt", "grund", "token", "remote", ip)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
