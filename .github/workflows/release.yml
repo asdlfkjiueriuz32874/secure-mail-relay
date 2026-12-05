@@ -104,10 +104,12 @@ jobs:
     env:
       VERSION: ${{ needs.tag.outputs.version }}
     steps:
+      # Nur Code von main: nach dem Merge der Merge-Commit, manuell der
+      # gewählte main-Stand (Referenz direkt aus dem Ereignis).
       - name: Code auschecken
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.tag.outputs.sha }}
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
           persist-credentials: false
 
       - name: Go installieren
