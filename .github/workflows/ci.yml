@@ -53,3 +53,10 @@ jobs:
 
       - name: Bauen
         run: CGO_ENABLED=0 go build -trimpath -o smc-relay ./cmd/smc-relay
+
+      - name: Binary als Artefakt hochladen
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smc-relay-linux-amd64
+          path: smc-relay
+          retention-days: 14
