@@ -295,6 +295,93 @@ func TestLimitJeToken(t *testing.T) {
 	_ = c2.CloseNow()
 }
 
+func TestGesamtlimit(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.MaxPerToken = 5; o.MaxTotal = 2 })
+	c1 := e.connect()
+	defer func() { _ = c1.CloseNow() }()
+	c2 := e.connect()
+	defer func() { _ = c2.CloseNow() }()
+	_, resp, err := e.dial(e.token, true)
+	if err == nil || resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("dritter Tunnel über Gesamtlimit: %v", err)
+	}
+	if !strings.Contains(e.logbuf.String(), "grund=limit") {
+		t.Fatal("Limit nicht protokolliert")
+	}
+}
+
+type fakeClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (f *fakeClock) Now() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.now
+}
+
+func (f *fakeClock) add(d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.now = f.now.Add(d)
+}
+
+func TestAnmeldeversucheJeIP(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1_800_000_000, 0)}
+	e := newEnv(t, func(o *Options) { o.AuthFailPerMinute = 3; o.Now = clock.Now })
+	wrong, _ := auth.NewToken()
+	for i := range 3 {
+		_, resp, err := e.dial(wrong, true)
+		if err == nil || resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("Versuch %d: erwartet 401, %v", i+1, err)
+		}
+	}
+	// Grenze erreicht: auch ein gültiges Token wird bis Minutenende abgewiesen,
+	// ohne dass das Token geprüft wird.
+	for _, tok := range []string{wrong, e.token} {
+		_, resp, err := e.dial(tok, true)
+		if err == nil || resp.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("erwartet 429, %v", err)
+		}
+	}
+	if !strings.Contains(e.logbuf.String(), "grund=anmeldeversuche") {
+		t.Fatal("Sperre nicht protokolliert")
+	}
+	clock.add(61 * time.Second)
+	c := e.connect()
+	_ = c.CloseNow()
+}
+
+func TestAnmeldeversucheAbschaltbar(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.AuthFailPerMinute = 0 })
+	wrong, _ := auth.NewToken()
+	for i := range 10 {
+		_, resp, err := e.dial(wrong, true)
+		if err == nil || resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("Versuch %d: erwartet 401, %v", i+1, err)
+		}
+	}
+	c := e.connect()
+	_ = c.CloseNow()
+}
+
+func TestFehlversucheSpeicherBegrenzt(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1_800_000_000, 0)}
+	s := New(Options{AuthFailPerMinute: 1, Now: clock.Now})
+	for i := range maxFailEntries + 50 {
+		s.failed("ip-" + strconv.Itoa(i))
+	}
+	if len(s.fails) > maxFailEntries {
+		t.Fatalf("zu viele Einträge: %d", len(s.fails))
+	}
+	clock.add(2 * time.Minute)
+	s.failed("neu")
+	if len(s.fails) != 1 || !s.blocked("neu") {
+		t.Fatalf("abgelaufene Einträge nicht entfernt: %d", len(s.fails))
+	}
+}
+
 func TestLeerlauf(t *testing.T) {
 	e := newEnv(t, func(o *Options) { o.IdleTimeout = 400 * time.Millisecond })
 	// Mit Ping bleibt der Tunnel offen.

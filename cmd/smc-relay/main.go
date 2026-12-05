@@ -101,7 +101,9 @@ func serve(args []string) error {
 		MaxTotal:    cfg.MaxTotal,
 		IdleTimeout: time.Duration(cfg.IdleTimeout),
 		MaxDuration: time.Duration(cfg.MaxDuration),
-		Log:         log,
+
+		AuthFailPerMinute: cfg.AuthFailPerMinute,
+		Log:               log,
 	})
 	srv := &http.Server{
 		Addr:              cfg.Listen,

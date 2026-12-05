@@ -12,5 +12,6 @@
   "max_total": 500,
   "idle_timeout": "120s",
   "max_duration": "24h",
-  "dial_timeout": "10s"
+  "dial_timeout": "10s",
+  "auth_fail_per_minute": 30
 }

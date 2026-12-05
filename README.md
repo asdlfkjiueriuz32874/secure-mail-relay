@@ -60,6 +60,7 @@ WebSocket-Upgrades durchreichen und lange Verbindungen erlauben
 | `idle_timeout` | `120s` | ohne Frame (auch Ping) beenden |
 | `max_duration` | `24h` | Höchstdauer eines Tunnels |
 | `dial_timeout` | `10s` | TCP-Aufbau zum Ziel |
+| `auth_fail_per_minute` | 30 | fehlgeschlagene Anmeldungen je IP und Minute, danach 429 bis Minutenende; `0` = aus (hinter einem Reverse-Proxy dort begrenzen) |
 
 Unbekannte Felder sind ein Fehler (Tippfehler fallen auf).
 
@@ -79,4 +80,19 @@ go vet ./... && go test -race ./...
 ```
 
 CI: gofmt, go vet, Tests mit Race-Detector, golangci-lint, gosec,
-govulncheck.
+govulncheck, Binaries für linux/darwin × amd64/arm64.
+
+## Releases
+
+`release.yml` vergibt Versionen mit
+[H2-invent/action-compute-tag](https://github.com/H2-invent/action-compute-tag)
+(kein Upmerge):
+
+- Pull Request gegen `main`: Vorschau-Version `<letzter Tag>-<run_id>` in der
+  Zusammenfassung; kein Tag, kein Release.
+- Merge nach `main`: nächste Patch-Version (aus `release/X.Y`: `X.Y.0`),
+  Binaries `smc-relay-X.Y.Z-<os>-<arch>` mit SHA-256-Datei, Tag `X.Y.Z` und
+  GitHub-Release.
+- Manuell auf `main`: Vorschau-Build als Artefakte, ohne Tag.
+
+Erster Tag: `0.1.0`. `smc-relay version` zeigt die eingebaute Version.
