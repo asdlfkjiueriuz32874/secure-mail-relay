@@ -37,7 +37,17 @@ docker run -d --name smc-relay -p 443:8443 \
   -v /etc/smc-relay:/etc/smc-relay:ro smc-relay
 ```
 
-Im Container `"listen": ":8443"` setzen (läuft ohne root).
+Im Container `"listen": ":8443"` setzen (läuft ohne root, Port 8443).
+
+Fertige Images (linux/amd64 und linux/arm64) baut `release.yml`:
+
+```sh
+docker pull reg.h2-invent.com/secure-mail-client/relay:<version>   # oder :latest
+docker run --rm reg.h2-invent.com/secure-mail-client/relay:<version> version
+```
+
+Das Image enthält keine Konfiguration und keine Secrets; `config.json`,
+Zertifikate und Client-Konfigurationen werden eingebunden (siehe oben).
 
 ## Hinter einem Reverse-Proxy
 
@@ -109,5 +119,11 @@ govulncheck, Binaries für linux/darwin × amd64/arm64.
   Binaries `smc-relay-X.Y.Z-<os>-<arch>` mit SHA-256-Datei, Tag `X.Y.Z` und
   GitHub-Release.
 - Manuell auf `main`: Vorschau-Build als Artefakte, ohne Tag.
+- Container-Image `<REGISTRY_URL>/secure-mail-client/relay`
+  (Registry `reg.h2-invent.com`): im Pull Request nur gebaut und geprüft
+  (Rauchtest `version`), nach dem Merge als `:X.Y.Z` und `:latest`
+  gepusht, manuell nur mit `push_image: true` (Vorschau-Tag, ohne `latest`).
+  Benötigte Repo-Secrets: `REGISTRY_URL` (nur Host, z. B.
+  `reg.h2-invent.com`), `REGISTRY_USERNAME`, `REGISTRY_PASSWORD`.
 
 Erster Tag: `0.1.0`. `smc-relay version` zeigt die eingebaute Version.
