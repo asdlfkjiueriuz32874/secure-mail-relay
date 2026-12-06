@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -439,4 +440,155 @@ func waitFor(t *testing.T, f func() bool) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("Zeitüberschreitung")
+}
+
+// ---------------------------------------------------------- GET /v1/config
+
+func clientConfig(t *testing.T, name, secret string) string {
+	t.Helper()
+	data := `{"version":1,"accounts":[{"id":"` + name + `-mail","name":"` + name + `","email":"` + name + `@example.org","username":"` + name + `","password":"` + secret + `",
+ "imap":{"host":"imap.example.org","port":993,"security":"tls"},"smtp":{"host":"smtp.example.org","port":465,"security":"tls"}}],"dav":[]}`
+	p := t.TempDir() + "/" + name + ".json"
+	if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func (e *env) getConfig(token string) (*http.Response, []byte) {
+	e.t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, e.srv.URL+"/v1/config", nil)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := e.srv.Client().Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+	return resp, body
+}
+
+func TestConfigJeToken(t *testing.T) {
+	tokA, _ := auth.NewToken()
+	tokB, _ := auth.NewToken()
+	tokC, _ := auth.NewToken()
+	geheimA, _ := auth.NewToken()
+	geheimB, _ := auth.NewToken()
+	e := newEnv(t, func(o *Options) {
+		o.Tokens, _ = auth.NewStore([]auth.Entry{
+			{Name: "alice", SHA256: auth.Hash(tokA)},
+			{Name: "bob", SHA256: auth.Hash(tokB)},
+			{Name: "carol", SHA256: auth.Hash(tokC)},
+		})
+		o.Configs = map[string]string{
+			"alice": clientConfig(t, "alice", geheimA),
+			"bob":   clientConfig(t, "bob", geheimB),
+		}
+	})
+	// Jeder Token bekommt nur seine Config.
+	for _, c := range []struct{ tok, name, geheim, fremd string }{
+		{tokA, "alice", geheimA, geheimB},
+		{tokB, "bob", geheimB, geheimA},
+	} {
+		resp, body := e.getConfig(c.tok)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d", c.name, resp.StatusCode)
+		}
+		if resp.Header.Get("Cache-Control") != "no-store" || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") || resp.ContentLength != int64(len(body)) {
+			t.Fatalf("%s: Kopfzeilen %v", c.name, resp.Header)
+		}
+		var got struct {
+			Version  int `json:"version"`
+			Accounts []struct {
+				Email    string `json:"email"`
+				Password string `json:"password"`
+			} `json:"accounts"`
+		}
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Version != 1 || got.Accounts[0].Email != c.name+"@example.org" || got.Accounts[0].Password != c.geheim {
+			t.Fatalf("%s: falsche Config", c.name)
+		}
+		if strings.Contains(string(body), c.fremd) {
+			t.Fatalf("%s: fremde Zugangsdaten", c.name)
+		}
+	}
+	// Token ohne Config: 404.
+	if resp, _ := e.getConfig(tokC); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("ohne Config: %d", resp.StatusCode)
+	}
+	// Nie Inhalte oder Tokens im Log.
+	log := e.logbuf.String()
+	for _, s := range []string{geheimA, geheimB, tokA, tokB, tokC, "imap.example.org"} {
+		if strings.Contains(log, s) {
+			t.Fatal("Log enthält Config-Inhalt oder Token")
+		}
+	}
+	if !strings.Contains(log, "config ausgeliefert") || !strings.Contains(log, "client=alice") {
+		t.Fatal("Abruf nicht protokolliert")
+	}
+}
+
+func TestConfigOhneGueltigesToken(t *testing.T) {
+	e := newEnv(t, func(o *Options) {
+		o.Configs = map[string]string{"laptop": clientConfig(t, "laptop", "geheim-laptop")}
+	})
+	falsch, _ := auth.NewToken()
+	for _, tok := range []string{"", falsch, strings.Repeat("x", 600)} {
+		resp, body := e.getConfig(tok)
+		if resp.StatusCode != http.StatusUnauthorized || strings.Contains(string(body), "geheim") {
+			t.Fatalf("erwartet 401 ohne Inhalt, %d", resp.StatusCode)
+		}
+	}
+	// Nur GET.
+	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/v1/config", nil)
+	req.Header.Set("Authorization", "Bearer "+e.token)
+	resp, err := e.srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("POST: %d", resp.StatusCode)
+	}
+}
+
+func TestConfigSperreNachFehlversuchen(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1_800_000_000, 0)}
+	e := newEnv(t, func(o *Options) {
+		o.AuthFailPerMinute = 2
+		o.Now = clock.Now
+		o.Configs = map[string]string{"laptop": clientConfig(t, "laptop", "geheim-laptop")}
+	})
+	falsch, _ := auth.NewToken()
+	for range 2 {
+		if resp, _ := e.getConfig(falsch); resp.StatusCode != http.StatusUnauthorized {
+			t.Fatal("erwartet 401")
+		}
+	}
+	if resp, _ := e.getConfig(e.token); resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("erwartet 429, %d", resp.StatusCode)
+	}
+	clock.add(61 * time.Second)
+	if resp, _ := e.getConfig(e.token); resp.StatusCode != http.StatusOK {
+		t.Fatalf("nach Ablauf: %d", resp.StatusCode)
+	}
+}
+
+func TestConfigDefekteDatei(t *testing.T) {
+	p := t.TempDir() + "/kaputt.json"
+	if err := os.WriteFile(p, []byte(`{"version":1,"accounts":[{"id":"x","password":"geheim-kaputt"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t, func(o *Options) { o.Configs = map[string]string{"laptop": p} })
+	resp, body := e.getConfig(e.token)
+	if resp.StatusCode != http.StatusInternalServerError || strings.Contains(string(body), "geheim") {
+		t.Fatalf("erwartet 500 ohne Inhalt, %d", resp.StatusCode)
+	}
+	if strings.Contains(e.logbuf.String(), "geheim-kaputt") {
+		t.Fatal("Log enthält Passwort")
+	}
 }

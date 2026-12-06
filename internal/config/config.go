@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/asdlfkjiueriuz32874/secure-mail-relay/internal/auth"
+	"github.com/asdlfkjiueriuz32874/secure-mail-relay/internal/clientconfig"
 )
 
 // Duration erlaubt Angaben wie "120s" oder "24h" in JSON.
@@ -52,6 +53,9 @@ type Config struct {
 	// Reverse-Proxy sehen alle Clients dieselbe IP; dann dort begrenzen
 	// und hier 0 setzen.
 	AuthFailPerMinute int `json:"auth_fail_per_minute"`
+	// Client-Konfigurationen für GET /v1/config: Token-Name → Datei
+	// (Schema smc-config.v1). Ohne Eintrag liefert der Relay 404.
+	Configs map[string]string `json:"configs"`
 }
 
 // Standardwerte (siehe PROTOCOL.md).
@@ -109,6 +113,9 @@ func (c *Config) Validate() error {
 	if time.Duration(c.IdleTimeout) < 45*time.Second {
 		return errors.New("idle_timeout mindestens 45s (Client-Ping alle 30s)")
 	}
+	if err := c.validateConfigs(); err != nil {
+		return err
+	}
 	if (c.TLSCert == "") != (c.TLSKey == "") {
 		return errors.New("tls_cert und tls_key nur gemeinsam")
 	}
@@ -120,6 +127,26 @@ func (c *Config) Validate() error {
 		ip := net.ParseIP(host)
 		if ip == nil || !ip.IsLoopback() {
 			return errors.New("ohne tls_cert/tls_key nur auf Loopback lauschen (z. B. 127.0.0.1:8080 hinter einem TLS-Reverse-Proxy)")
+		}
+	}
+	return nil
+}
+
+// validateConfigs: jeder Name ist ein Token, jede Datei ist gültig.
+func (c *Config) validateConfigs() error {
+	names := map[string]bool{}
+	for _, t := range c.Tokens {
+		names[t.Name] = true
+	}
+	for name, path := range c.Configs {
+		if !names[name] {
+			return fmt.Errorf("configs: kein Token mit Namen %q", name)
+		}
+		if path == "" {
+			return fmt.Errorf("configs: Pfad für %q fehlt", name)
+		}
+		if _, _, err := clientconfig.Load(path); err != nil {
+			return fmt.Errorf("configs %q: %w", name, err)
 		}
 	}
 	return nil

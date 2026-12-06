@@ -91,7 +91,62 @@ Zeitpunkte und Datenmenge, nie Inhalte oder Zugangsdaten.
 - Der Client speichert das Token im Schlüsselbund des Systems, nie im
   Klartext in Dateien.
 
+## Konfiguration (`GET /v1/config`, Schema `smc-config.v1`)
+
+Ergänzung zu v1 (der Tunnel bleibt unverändert). Der Client kann seine
+Konten und DAV-Server vom Relay laden.
+
+- Anfrage: `GET /v1/config` mit `Authorization: Bearer <token>` (dasselbe
+  Token wie für den Tunnel). Nur über TLS; ohne Zertifikat lauscht der
+  Relay nur auf Loopback hinter einem TLS-Proxy.
+- Antworten:
+  - `200` mit `Content-Type: application/json`, `Cache-Control: no-store`
+  - `401` ohne oder mit falschem Token
+  - `404` keine Config für diesen Token-Namen
+  - `429` zu viele Fehlversuche der IP (wie beim Tunnel)
+  - `500` Config-Datei defekt (Details nur im Relay-Log, ohne Werte)
+- Der Betreiber ordnet je Token-Name eine Datei zu (`"configs"` in
+  `config.json`). Die Datei wird beim Start und bei jedem Abruf geprüft.
+
+Schema (Version 1, unbekannte Felder sind ein Fehler, höchstens 256 KiB,
+je 20 Einträge):
+
+```json
+{
+  "version": 1,
+  "accounts": [
+    {
+      "id": "alice-mail",
+      "name": "Alice",
+      "email": "alice@example.org",
+      "username": "alice",
+      "password": "…",
+      "imap": {"host": "imap.example.org", "port": 993, "security": "tls"},
+      "smtp": {"host": "smtp.example.org", "port": 465, "security": "tls"}
+    }
+  ],
+  "dav": [
+    {
+      "id": "alice-dav",
+      "name": "Kalender und Kontakte",
+      "url": "https://dav.example.org/",
+      "username": "alice",
+      "password": "…"
+    }
+  ]
+}
+```
+
+- `id`: 1–64 Zeichen `a-z`, `0-9`, `-`, eindeutig über `accounts` und
+  `dav`. Der Client erkennt daran Einträge, die vom Relay stammen, und
+  aktualisiert sie bei erneutem Abruf statt sie doppelt anzulegen.
+- `security`: `tls` oder `starttls`. DAV nur `https://`, ohne
+  Zugangsdaten in der Adresse.
+- Der Client legt Passwörter nur im Schlüsselbund ab und behandelt diese
+  Einträge als schreibgeschützt.
+
 ## Protokollierung
 
 Je Tunnel: Kennung, Token-Name, Ziel `host:port`, Dauer, Bytes je
-Richtung, Ende-Grund. Nie Nutzdaten, nie Tokens, nie Kopfzeilen.
+Richtung, Ende-Grund. Je Config-Abruf: Token-Name, IP, Anzahl Konten und
+DAV-Server. Nie Nutzdaten, nie Tokens, nie Kopfzeilen, nie Config-Inhalte.

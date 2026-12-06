@@ -51,3 +51,33 @@ func TestLoad(t *testing.T) {
 		t.Errorf("Dauer als Zahl: %v", err)
 	}
 }
+
+func TestConfigs(t *testing.T) {
+	h := auth.Hash("x")
+	dir := t.TempDir()
+	ok := filepath.Join(dir, "a.json")
+	kaputt := filepath.Join(dir, "kaputt.json")
+	if err := os.WriteFile(ok, []byte(`{"version":1,"dav":[{"id":"d","name":"D","url":"https://dav.example.org/","username":"a","password":"p"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(kaputt, []byte(`{"version":2}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := func(configs string) string {
+		return `{"listen":"127.0.0.1:8080","tokens":[{"name":"a","sha256":"` + h + `"}],"configs":` + configs + `}`
+	}
+	c, err := Load(write(t, cfg(`{"a":"`+ok+`"}`)))
+	if err != nil || c.Configs["a"] != ok {
+		t.Fatalf("gültige configs: %v", err)
+	}
+	for _, b := range []string{
+		`{"unbekannt":"` + ok + `"}`,
+		`{"a":""}`,
+		`{"a":"` + kaputt + `"}`,
+		`{"a":"` + filepath.Join(dir, "fehlt.json") + `"}`,
+	} {
+		if _, err := Load(write(t, cfg(b))); err == nil {
+			t.Errorf("ungültig angenommen: %s", b)
+		}
+	}
+}

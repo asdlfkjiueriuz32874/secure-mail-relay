@@ -103,6 +103,7 @@ func serve(args []string) error {
 		MaxDuration: time.Duration(cfg.MaxDuration),
 
 		AuthFailPerMinute: cfg.AuthFailPerMinute,
+		Configs:           cfg.Configs,
 		Log:               log,
 	})
 	srv := &http.Server{
