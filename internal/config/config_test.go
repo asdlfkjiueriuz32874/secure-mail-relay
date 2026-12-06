@@ -37,6 +37,10 @@ func TestLoad(t *testing.T) {
 		`{"listen":"127.0.0.1:8080","max_per_token":10,"max_total":5,"tokens":[{"name":"a","sha256":"` + h + `"}]}`,
 		`{"listen":"127.0.0.1:8080","auth_fail_per_minute":-1,"tokens":[{"name":"a","sha256":"` + h + `"}]}`,
 		`{"listen":"127.0.0.1:8080","auth_fail_per_minute":10001,"tokens":[{"name":"a","sha256":"` + h + `"}]}`,
+		// allow_plain_http nicht zusammen mit TLS, Adresse weiter geprüft.
+		`{"listen":":8443","allow_plain_http":true,"tls_cert":"x","tls_key":"y","tokens":[{"name":"a","sha256":"` + h + `"}]}`,
+		`{"listen":"kein-port","allow_plain_http":true,"tokens":[{"name":"a","sha256":"` + h + `"}]}`,
+		`{"listen":":8080","allow_plain_http":"ja","tokens":[{"name":"a","sha256":"` + h + `"}]}`,
 	}
 	for _, b := range bad {
 		if _, err := Load(write(t, b)); err == nil {
@@ -79,5 +83,27 @@ func TestConfigs(t *testing.T) {
 		if _, err := Load(write(t, cfg(b))); err == nil {
 			t.Errorf("ungültig angenommen: %s", b)
 		}
+	}
+}
+
+// Issue #16: Klartext auf allen Schnittstellen nur mit allow_plain_http.
+func TestAllowPlainHTTP(t *testing.T) {
+	h := auth.Hash("x")
+	tok := `"tokens":[{"name":"a","sha256":"` + h + `"}]`
+	for _, listen := range []string{":8080", "0.0.0.0:8080", "10.0.0.5:8080"} {
+		if _, err := Load(write(t, `{"listen":"`+listen+`",`+tok+`}`)); err == nil {
+			t.Errorf("ohne allow_plain_http angenommen: %s", listen)
+		}
+		c, err := Load(write(t, `{"listen":"`+listen+`","allow_plain_http":true,`+tok+`}`))
+		if err != nil {
+			t.Fatalf("%s: %v", listen, err)
+		}
+		if !c.PlainOnNetwork() {
+			t.Errorf("Warnung fehlt für %s", listen)
+		}
+	}
+	c, err := Load(write(t, `{"listen":"127.0.0.1:8080",`+tok+`}`))
+	if err != nil || c.PlainOnNetwork() || c.AllowPlainHTTP {
+		t.Fatalf("Loopback ohne Einstellung: %v %+v", err, c)
 	}
 }

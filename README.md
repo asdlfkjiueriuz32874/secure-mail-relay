@@ -56,12 +56,37 @@ Ohne `tls_cert`/`tls_key` lauscht der Relay nur auf Loopback
 WebSocket-Upgrades durchreichen und lange Verbindungen erlauben
 (Leerlauf > 120 s, z. B. nginx `proxy_read_timeout 300s`).
 
+### Im Container hinter einem externen Load Balancer (Klartext intern)
+
+Im Container erreicht die Docker-Portweiterleitung keine Loopback-Adresse.
+Beendet ein externer Load Balancer TLS (z. B. Let's Encrypt) und leitet
+intern per HTTP weiter, `allow_plain_http` setzen:
+
+```json
+{ "listen": ":8080", "allow_plain_http": true, "auth_fail_per_minute": 0, "tokens": [ … ] }
+```
+
+```sh
+docker run -d --name smc-relay --restart unless-stopped \
+  -p 10.0.0.5:8080:8080 -v /etc/smc-relay:/etc/smc-relay:ro \
+  reg.h2-invent.com/secure-mail-client/relay:latest
+iptables -I DOCKER-USER -p tcp --dport 8080 ! -s <IP-des-Load-Balancers> -j DROP
+```
+
+Risiko: Zwischen Load Balancer und Relay laufen Token und Tunnel
+unverschlüsselt. Nur in einem vertrauenswürdigen internen Netz und nur
+für den Load Balancer erreichbar betreiben (Port an die interne Adresse
+binden, Firewall-Kette `DOCKER-USER`). Der Relay warnt beim Start.
+Hinter dem Load Balancer sehen alle Clients dieselbe IP:
+`auth_fail_per_minute` auf `0` setzen und im Load Balancer begrenzen.
+
 ## Konfiguration
 
 | Feld | Standard | Bedeutung |
 | --- | --- | --- |
 | `listen` | `:443` | Adresse |
-| `tls_cert`, `tls_key` | – | PEM-Dateien; ohne nur Loopback |
+| `tls_cert`, `tls_key` | – | PEM-Dateien; ohne nur Loopback (außer `allow_plain_http`) |
+| `allow_plain_http` | `false` | Klartext-HTTP auf allen Adressen erlauben (nur hinter TLS-Load-Balancer im internen Netz, siehe oben) |
 | `tokens` | – | `{name, sha256}` je Client |
 | `allowed_ports` | 993, 143, 465, 587, 443 | erlaubte Zielports |
 | `allowed_hosts` | alle | exakte Namen oder `*.domain` |
