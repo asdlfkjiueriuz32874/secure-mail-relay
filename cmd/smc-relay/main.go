@@ -121,6 +121,9 @@ func serve(args []string) error {
 	errc := make(chan error, 1)
 	go func() {
 		log.Info("relay startet", "listen", cfg.Listen, "tls", cfg.TLSCert != "", "version", version)
+		if cfg.PlainOnNetwork() {
+			log.Warn("Klartext-HTTP auf allen Schnittstellen (allow_plain_http): nur hinter einem TLS-Load-Balancer in einem vertrauenswürdigen Netz betreiben", "listen", cfg.Listen)
+		}
 		if cfg.TLSCert != "" {
 			errc <- srv.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey)
 		} else {

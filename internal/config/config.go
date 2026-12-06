@@ -38,6 +38,11 @@ type Config struct {
 	// Loopback (für einen vorgeschalteten Reverse-Proxy mit TLS).
 	TLSCert string `json:"tls_cert"`
 	TLSKey  string `json:"tls_key"`
+	// Klartext-HTTP auch auf Nicht-Loopback erlauben (Issue #16,
+	// Entscheidung des Inhabers): nur hinter einem TLS-Load-Balancer in
+	// einem vertrauenswürdigen Netz, z. B. im Container mit ":8080".
+	// Standard false: ohne TLS nur Loopback.
+	AllowPlainHTTP bool `json:"allow_plain_http"`
 
 	Tokens       []auth.Entry `json:"tokens"`
 	AllowedPorts []int        `json:"allowed_ports"`
@@ -91,6 +96,20 @@ func Load(path string) (*Config, error) {
 	return &c, c.Validate()
 }
 
+// PlainOnNetwork: Klartext-HTTP auf einer Adresse, die nicht nur Loopback
+// ist (für die Warnung beim Start).
+func (c *Config) PlainOnNetwork() bool {
+	if c.TLSCert != "" {
+		return false
+	}
+	host, _, err := net.SplitHostPort(c.Listen)
+	if err != nil {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip == nil || !ip.IsLoopback()
+}
+
 // Validate prüft Werte und Kombinationen.
 func (c *Config) Validate() error {
 	if _, err := auth.NewStore(c.Tokens); err != nil {
@@ -119,14 +138,22 @@ func (c *Config) Validate() error {
 	if (c.TLSCert == "") != (c.TLSKey == "") {
 		return errors.New("tls_cert und tls_key nur gemeinsam")
 	}
-	if c.TLSCert == "" {
+	if c.TLSCert == "" && !c.AllowPlainHTTP {
 		host, _, err := net.SplitHostPort(c.Listen)
 		if err != nil {
 			return fmt.Errorf("listen: %w", err)
 		}
 		ip := net.ParseIP(host)
 		if ip == nil || !ip.IsLoopback() {
-			return errors.New("ohne tls_cert/tls_key nur auf Loopback lauschen (z. B. 127.0.0.1:8080 hinter einem TLS-Reverse-Proxy)")
+			return errors.New("ohne tls_cert/tls_key nur auf Loopback lauschen (z. B. 127.0.0.1:8080 hinter einem TLS-Reverse-Proxy) oder allow_plain_http setzen")
+		}
+	}
+	if c.TLSCert != "" && c.AllowPlainHTTP {
+		return errors.New("allow_plain_http nur ohne tls_cert/tls_key")
+	}
+	if c.TLSCert == "" {
+		if _, _, err := net.SplitHostPort(c.Listen); err != nil {
+			return fmt.Errorf("listen: %w", err)
 		}
 	}
 	return nil
