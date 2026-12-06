@@ -79,6 +79,14 @@ func Parse(data []byte) (*Config, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, errors.New("config enthält Daten nach dem JSON-Objekt")
 	}
+	// Nicht angegebene Listen als leere Listen ausliefern, nie als null
+	// (json.Marshal eines nil-Slices); ältere Clients lehnen null ab.
+	if c.Accounts == nil {
+		c.Accounts = []Account{}
+	}
+	if c.Dav == nil {
+		c.Dav = []Dav{}
+	}
 	return &c, c.Validate()
 }
 

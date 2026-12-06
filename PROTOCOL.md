@@ -100,7 +100,8 @@ Konten und DAV-Server vom Relay laden.
   Token wie für den Tunnel). Nur über TLS; ohne Zertifikat lauscht der
   Relay nur auf Loopback hinter einem TLS-Proxy.
 - Antworten:
-  - `200` mit `Content-Type: application/json`, `Cache-Control: no-store`
+  - `200` mit `Content-Type: application/json`, `Cache-Control: no-store`;
+    `accounts` und `dav` sind immer Listen (nicht angegeben: `[]`, nie `null`)
   - `401` ohne oder mit falschem Token
   - `404` keine Config für diesen Token-Namen
   - `429` zu viele Fehlversuche der IP (wie beim Tunnel)
