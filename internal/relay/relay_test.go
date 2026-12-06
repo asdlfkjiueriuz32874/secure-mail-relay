@@ -496,7 +496,7 @@ func TestConfigJeToken(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("%s: %d", c.name, resp.StatusCode)
 		}
-		if resp.Header.Get("Cache-Control") != "no-store" || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+		if resp.Header.Get("Cache-Control") != "no-store" || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") || resp.ContentLength != int64(len(body)) {
 			t.Fatalf("%s: Kopfzeilen %v", c.name, resp.Header)
 		}
 		var got struct {

@@ -133,6 +133,7 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	_, _ = w.Write(body)
 	s.o.Log.Info("config ausgeliefert", "client", name, "remote", ip,
 		"konten", len(c.Accounts), "dav", len(c.Dav))
