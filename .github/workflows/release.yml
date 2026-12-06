@@ -11,7 +11,8 @@ name: Release
 # - Manuell auf main: Vorschau-Build als Artefakte, ohne Tag.
 # - Container-Image (linux/amd64, linux/arm64): im PR nur gebaut; nach dem
 #   Merge Push als <REGISTRY_URL>/secure-mail-client/relay:<Tag> und :latest;
-#   manuell nur mit push_image=true (ohne latest). Zugangsdaten nur aus den
+#   manuell nur mit push_image=true (ohne latest), ohne Actions-Cache (nur
+#   contents: read). Zugangsdaten nur aus den
 #   Secrets REGISTRY_URL, REGISTRY_USERNAME, REGISTRY_PASSWORD.
 #
 # Schreibrecht (contents: write) nur im Release-Job; er läuft nur nach
@@ -207,6 +208,8 @@ jobs:
       - name: QEMU für arm64
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
+      # Kein Actions-Cache (type=gha bräuchte actions: write). Beide
+      # Build-Schritte nutzen denselben Builder und dessen lokalen Cache.
       - name: Buildx einrichten
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -220,8 +223,6 @@ jobs:
           load: true
           push: false
           tags: smc-relay-test:${{ env.VERSION }}
-          cache-from: type=gha,scope=relay-image
-          cache-to: type=gha,mode=max,scope=relay-image
 
       - name: Rauchtest
         shell: bash
@@ -251,8 +252,6 @@ jobs:
           push: ${{ env.PUSH == 'true' }}
           provenance: false
           tags: ${{ steps.name.outputs.tags }}
-          cache-from: type=gha,scope=relay-image
-          cache-to: type=gha,mode=max,scope=relay-image
 
   release:
     name: Tag und GitHub-Release anlegen
