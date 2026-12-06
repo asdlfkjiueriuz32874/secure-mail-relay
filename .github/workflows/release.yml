@@ -68,7 +68,9 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$SKIP" = "true" ]; then
-            echo "Kein Tag für dieses Ereignis." >> "$GITHUB_STEP_SUMMARY"
+            echo "Berechneter Tag: keiner (skip=true)"
+            echo "::notice title=Release-Tag::kein Tag (skip=true)"
+            echo "### Release-Tag: keiner (\`skip=true\`)" >> "$GITHUB_STEP_SUMMARY"
             echo "final=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -80,8 +82,11 @@ jobs:
             sha="$SHA"; kind="Vorschau (kein Tag, kein Release)"
           fi
           { echo "final=$FINAL"; echo "sha=$sha"; } >> "$GITHUB_OUTPUT"
+          # Im Step-Log und als Anmerkung in der Laufübersicht (Version ist geprüft).
+          echo "Berechneter Tag: $VERSION ($kind)"
+          echo "::notice title=Release-Tag::$VERSION ($kind)"
           {
-            echo "### Version: \`$VERSION\`"
+            echo "### Release-Tag: \`$VERSION\`"
             echo
             echo "- Art: $kind"
             echo "- Commit: \`$sha\`"
