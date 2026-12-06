@@ -62,7 +62,22 @@ WebSocket-Upgrades durchreichen und lange Verbindungen erlauben
 | `dial_timeout` | `10s` | TCP-Aufbau zum Ziel |
 | `auth_fail_per_minute` | 30 | fehlgeschlagene Anmeldungen je IP und Minute, danach 429 bis Minutenende; `0` = aus (hinter einem Reverse-Proxy dort begrenzen) |
 
+| `configs` | – | Token-Name → Datei mit der Client-Konfiguration (`GET /v1/config`, Schema in `PROTOCOL.md`) |
+
 Unbekannte Felder sind ein Fehler (Tippfehler fallen auf).
+
+### Client-Konfiguration ausliefern
+
+Der Client kann Konten und DAV-Server vom Relay laden (Einstellungen →
+Relay). Je Token-Name eine Datei, Beispiel `deploy/client-config.example.json`:
+
+```json
+"configs": { "laptop-beispiel": "/etc/smc-relay/configs/laptop-beispiel.json" }
+```
+
+Die Dateien enthalten Passwörter: Rechte `0600`, Eigentümer der
+Relay-Benutzer. Sie werden beim Start und bei jedem Abruf geprüft;
+Änderungen wirken ohne Neustart. Der Inhalt erscheint nie im Log.
 
 ## Sicherheit
 

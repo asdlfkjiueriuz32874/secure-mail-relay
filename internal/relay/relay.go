@@ -20,6 +20,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/asdlfkjiueriuz32874/secure-mail-relay/internal/auth"
+	"github.com/asdlfkjiueriuz32874/secure-mail-relay/internal/clientconfig"
 	"github.com/asdlfkjiueriuz32874/secure-mail-relay/internal/target"
 )
 
@@ -46,7 +47,9 @@ type Options struct {
 	// Minute, danach 429 bis zum Ende der Minute (auch mit gültigem
 	// Token). 0 schaltet die Grenze ab.
 	AuthFailPerMinute int
-	Log               *slog.Logger
+	// Configs: Token-Name → Datei für GET /v1/config (smc-config.v1).
+	Configs map[string]string
+	Log     *slog.Logger
 	// Now ersetzt die Uhr (Tests).
 	Now func() time.Time
 }
@@ -60,7 +63,7 @@ type failWindow struct {
 	count int
 }
 
-// Server bedient /v1/tunnel und /healthz.
+// Server bedient /v1/tunnel, /v1/config und /healthz.
 type Server struct {
 	o     Options
 	mu    sync.Mutex
@@ -88,7 +91,51 @@ func (s *Server) Handler() http.Handler {
 		_, _ = io.WriteString(w, "ok\n")
 	})
 	mux.HandleFunc("GET /v1/tunnel", s.tunnel)
+	mux.HandleFunc("GET /v1/config", s.config)
 	return mux
+}
+
+// config liefert die Client-Konfiguration zum Token (PROTOCOL.md,
+// „Konfiguration“). Die Datei wird je Abruf gelesen und geprüft; ihr Inhalt
+// erscheint nie im Log.
+func (s *Server) config(w http.ResponseWriter, r *http.Request) {
+	ip := remoteIP(r)
+	if s.blocked(ip) {
+		s.o.Log.Warn("config abgelehnt", "grund", "anmeldeversuche", "remote", ip)
+		http.Error(w, "too many failed attempts", http.StatusTooManyRequests)
+		return
+	}
+	name, ok := s.o.Tokens.Check(auth.FromRequest(r))
+	if !ok {
+		s.failed(ip)
+		s.o.Log.Warn("config abgelehnt", "grund", "token", "remote", ip)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	path, ok := s.o.Configs[name]
+	if !ok {
+		s.o.Log.Info("config abgefragt", "client", name, "ergebnis", "keine")
+		http.Error(w, "no config for this client", http.StatusNotFound)
+		return
+	}
+	c, _, err := clientconfig.Load(path)
+	if err != nil {
+		// Fehlertext nennt nur Feld und Position, keine Werte.
+		s.o.Log.Error("config defekt", "client", name, "fehler", err.Error())
+		http.Error(w, "config unavailable", http.StatusInternalServerError)
+		return
+	}
+	body, err := json.Marshal(c)
+	if err != nil {
+		http.Error(w, "config unavailable", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(body)
+	s.o.Log.Info("config ausgeliefert", "client", name, "remote", ip,
+		"konten", len(c.Accounts), "dav", len(c.Dav))
 }
 
 func (s *Server) acquire(name string) bool {

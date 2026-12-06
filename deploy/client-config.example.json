@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "accounts": [
+    {
+      "id": "beispiel-mail",
+      "name": "Beispiel",
+      "email": "alice@example.org",
+      "username": "alice@example.org",
+      "password": "HIER-PASSWORT-EINTRAGEN",
+      "imap": {"host": "imap.example.org", "port": 993, "security": "tls"},
+      "smtp": {"host": "smtp.example.org", "port": 465, "security": "tls"}
+    }
+  ],
+  "dav": [
+    {
+      "id": "beispiel-dav",
+      "name": "Kalender und Kontakte",
+      "url": "https://dav.example.org/",
+      "username": "alice@example.org",
+      "password": "HIER-PASSWORT-EINTRAGEN"
+    }
+  ]
+}
