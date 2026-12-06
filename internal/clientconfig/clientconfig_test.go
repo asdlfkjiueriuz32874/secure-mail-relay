@@ -1,6 +1,7 @@
 package clientconfig
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,5 +81,29 @@ func TestLoad(t *testing.T) {
 func TestBeispielDatei(t *testing.T) {
 	if _, _, err := Load("../../deploy/client-config.example.json"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Regressionstest (Issue #14): Eine Config nur mit dav wird mit
+// "accounts":[] ausgeliefert, nicht mit null.
+func TestLeereListenStattNull(t *testing.T) {
+	for name, data := range map[string]string{
+		"nur dav":       `{"version":1,"dav":[{"id":"w","name":"W","url":"https://dav.example.org/","username":"u","password":"` + pw(t) + `"}]}`,
+		"accounts null": `{"version":1,"accounts":null,"dav":[{"id":"w","name":"W","url":"https://dav.example.org/","username":"u","password":"` + pw(t) + `"}]}`,
+	} {
+		c, err := Parse([]byte(data))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		out, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(out), `"accounts":[]`) || strings.Contains(string(out), "null") {
+			t.Fatalf("%s: %s", name, strings.ReplaceAll(string(out), pw(t), "***"))
+		}
+	}
+	if _, err := Parse([]byte(strings.Replace(gueltig(t), `"dav":[`, `"daX":[`, 1))); err == nil {
+		t.Fatal("unbekanntes Feld muss abgelehnt werden")
 	}
 }
