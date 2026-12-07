@@ -148,6 +148,8 @@ je 20 Einträge):
 
 ## Protokollierung
 
-Je Tunnel: Kennung, Token-Name, Ziel `host:port`, Dauer, Bytes je
-Richtung, Ende-Grund. Je Config-Abruf: Token-Name, IP, Anzahl Konten und
+Je Tunnel beim Öffnen („tunnel geöffnet“): Kennung, Token-Name, Ziel
+`host:port`, Zahl offener Tunnel des Tokens und insgesamt. Beim Ende
+(„tunnel beendet“): Kennung, Token-Name, Ziel, Dauer, Bytes je Richtung,
+Ende-Grund, Zahl der danach noch offenen Tunnel. Je Config-Abruf: Token-Name, IP, Anzahl Konten und
 DAV-Server. Nie Nutzdaten, nie Tokens, nie Kopfzeilen, nie Config-Inhalte.
