@@ -235,6 +235,39 @@ func TestTunnelEinsZuEins(t *testing.T) {
 	if !strings.Contains(log, "tunnel beendet") || !strings.Contains(log, "client=laptop") {
 		t.Fatalf("Protokoll unvollständig: %s", log)
 	}
+	// Issue #18: Öffnen wird protokolliert, gleiche id wie beim Ende,
+	// mit Zahl offener Tunnel (beim Öffnen 1, nach dem Ende 0).
+	var open, closed string
+	for _, l := range strings.Split(log, "\n") {
+		if strings.Contains(l, `msg="tunnel geöffnet"`) {
+			open = l
+		}
+		if strings.Contains(l, `msg="tunnel beendet"`) {
+			closed = l
+		}
+	}
+	if open == "" || closed == "" {
+		t.Fatalf("geöffnet/beendet fehlt: %s", log)
+	}
+	id := func(l string) string {
+		for _, f := range strings.Fields(l) {
+			if strings.HasPrefix(f, "id=") {
+				return f
+			}
+		}
+		return ""
+	}
+	if id(open) == "" || id(open) != id(closed) {
+		t.Fatalf("id passt nicht: %q / %q", open, closed)
+	}
+	for _, want := range []string{"client=laptop", "offen_client=1", "offen_gesamt=1", "ziel="} {
+		if !strings.Contains(open, want) {
+			t.Fatalf("%s fehlt in: %s", want, open)
+		}
+	}
+	if !strings.Contains(closed, "offen_client=0") || !strings.Contains(closed, "offen_gesamt=0") {
+		t.Fatalf("Zähler nach dem Ende: %s", closed)
+	}
 }
 
 func TestSteuerframeUndZiel(t *testing.T) {

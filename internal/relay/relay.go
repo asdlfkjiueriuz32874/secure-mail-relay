@@ -205,6 +205,13 @@ func (s *Server) failed(ip string) {
 	f.count++
 }
 
+// counts liefert die Zahl offener Tunnel dieses Tokens und insgesamt.
+func (s *Server) counts(name string) (int, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.per[name], s.total
+}
+
 // Active liefert die Zahl offener Tunnel (für Tests).
 func (s *Server) Active() int {
 	s.mu.Lock()
@@ -319,16 +326,24 @@ func (s *Server) tunnel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = tcp.Close() }()
+	// Offen-Zähler enthalten diesen Tunnel (Issue #18).
+	per, total := s.counts(name)
+	s.o.Log.Info("tunnel geöffnet",
+		"id", id, "client", name, "ziel", net.JoinHostPort(ctl.Host, strconv.Itoa(ctl.Port)),
+		"offen_client", per, "offen_gesamt", total)
 	if err := s.send(ctx, c, reply{OK: true}); err != nil {
 		return
 	}
 
 	var up, down atomic.Int64
 	reason := s.pump(ctx, c, tcp, touch, &lastActivity, &up, &down)
+	// Ohne den gerade beendeten Tunnel (Freigabe folgt per defer).
+	per, total = s.counts(name)
 	s.o.Log.Info("tunnel beendet",
 		"id", id, "client", name, "ziel", net.JoinHostPort(ctl.Host, strconv.Itoa(ctl.Port)),
 		"dauer", time.Since(start).Round(time.Millisecond).String(),
-		"bytes_hin", up.Load(), "bytes_zurueck", down.Load(), "grund", reason)
+		"bytes_hin", up.Load(), "bytes_zurueck", down.Load(), "grund", reason,
+		"offen_client", per-1, "offen_gesamt", total-1)
 }
 
 func (s *Server) pump(ctx context.Context, c *websocket.Conn, tcp net.Conn, touch func(), last *atomic.Int64, up, down *atomic.Int64) string {
