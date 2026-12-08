@@ -104,6 +104,7 @@ func serve(args []string) error {
 
 		AuthFailPerMinute: cfg.AuthFailPerMinute,
 		Configs:           cfg.Configs,
+		Wipe:              cfg.Wipe,
 		Log:               log,
 	})
 	srv := &http.Server{

@@ -22,6 +22,40 @@ import (
 // Version ist die Schema-Version im Feld "version".
 const Version = 1
 
+// WipeVersion ist die Schema-Version der Wipe-Anweisung (smc-config.v2).
+const WipeVersion = 2
+
+// Umfänge des Remote-Wipe (PROTOCOL.md, „Remote-Wipe“).
+const (
+	WipeManaged = "managed"
+	WipeAll     = "all"
+)
+
+// ValidWipeScope meldet, ob s ein bekannter Umfang ist.
+func ValidWipeScope(s string) bool {
+	return s == WipeManaged || s == WipeAll
+}
+
+// Wipe ist die Antwort von GET /v1/config für einen Token mit
+// Wipe-Eintrag (smc-config.v2): Der Client löscht im angegebenen Umfang.
+type Wipe struct {
+	Version int        `json:"version"`
+	Wipe    WipeDetail `json:"wipe"`
+}
+
+// WipeDetail nennt den Umfang.
+type WipeDetail struct {
+	Scope string `json:"scope"`
+}
+
+// NewWipe erzeugt die Anweisung; unbekannter Umfang ist ein Fehler.
+func NewWipe(scope string) (*Wipe, error) {
+	if !ValidWipeScope(scope) {
+		return nil, errors.New(`wipe muss "managed" oder "all" sein`)
+	}
+	return &Wipe{Version: WipeVersion, Wipe: WipeDetail{Scope: scope}}, nil
+}
+
 // MaxBytes begrenzt eine Config-Datei.
 const MaxBytes = 256 * 1024
 

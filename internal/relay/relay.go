@@ -49,7 +49,10 @@ type Options struct {
 	AuthFailPerMinute int
 	// Configs: Token-Name → Datei für GET /v1/config (smc-config.v1).
 	Configs map[string]string
-	Log     *slog.Logger
+	// Wipe: Token-Name → Umfang des Remote-Wipe („managed“/„all“). Für
+	// diese Tokens liefert /v1/config die Wipe-Anweisung; Tunnel: 403.
+	Wipe map[string]string
+	Log  *slog.Logger
 	// Now ersetzt die Uhr (Tests).
 	Now func() time.Time
 }
@@ -112,6 +115,18 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	if scope, ok := s.o.Wipe[name]; ok {
+		wipe, err := clientconfig.NewWipe(scope)
+		if err != nil {
+			s.o.Log.Error("fernlöschen defekt", "client", name, "fehler", err.Error())
+			http.Error(w, "config unavailable", http.StatusInternalServerError)
+			return
+		}
+		body, _ := json.Marshal(wipe)
+		writeJSON(w, body)
+		s.o.Log.Warn("fernlöschen ausgeliefert", "client", name, "remote", ip, "umfang", scope)
+		return
+	}
 	path, ok := s.o.Configs[name]
 	if !ok {
 		s.o.Log.Info("config abgefragt", "client", name, "ergebnis", "keine")
@@ -130,13 +145,18 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "config unavailable", http.StatusInternalServerError)
 		return
 	}
+	writeJSON(w, body)
+	s.o.Log.Info("config ausgeliefert", "client", name, "remote", ip,
+		"konten", len(c.Accounts), "dav", len(c.Dav))
+}
+
+// writeJSON schreibt eine JSON-Antwort ohne Zwischenspeicher.
+func writeJSON(w http.ResponseWriter, body []byte) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	_, _ = w.Write(body)
-	s.o.Log.Info("config ausgeliefert", "client", name, "remote", ip,
-		"konten", len(c.Accounts), "dav", len(c.Dav))
 }
 
 func (s *Server) acquire(name string) bool {
@@ -260,6 +280,11 @@ func (s *Server) tunnel(w http.ResponseWriter, r *http.Request) {
 		s.failed(ip)
 		s.o.Log.Warn("abgelehnt", "grund", "token", "remote", ip)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if _, wiped := s.o.Wipe[name]; wiped {
+		s.o.Log.Warn("abgelehnt", "grund", "fernlöschen", "client", name, "remote", ip)
+		http.Error(w, "client revoked", http.StatusForbidden)
 		return
 	}
 	if !wantsSubprotocol(r) {
