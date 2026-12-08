@@ -98,6 +98,7 @@ Hinter dem Load Balancer sehen alle Clients dieselbe IP:
 | `auth_fail_per_minute` | 30 | fehlgeschlagene Anmeldungen je IP und Minute, danach 429 bis Minutenende; `0` = aus (hinter einem Reverse-Proxy dort begrenzen) |
 
 | `configs` | – | Token-Name → Datei mit der Client-Konfiguration (`GET /v1/config`, Schema in `PROTOCOL.md`) |
+| `wipe` | – | Token-Name → Umfang des Remote-Wipe: `managed` oder `all` (siehe unten); nicht zugleich in `configs` |
 
 Unbekannte Felder sind ein Fehler (Tippfehler fallen auf).
 
@@ -113,6 +114,28 @@ Relay). Je Token-Name eine Datei, Beispiel `deploy/client-config.example.json`:
 Die Dateien enthalten Passwörter: Rechte `0600`, Eigentümer der
 Relay-Benutzer. Sie werden beim Start und bei jedem Abruf geprüft;
 Änderungen wirken ohne Neustart. Der Inhalt erscheint nie im Log.
+
+### Remote-Wipe
+
+Wird die Config eines Nutzers entfernt, kann der Betreiber den Client
+anweisen, Konten zu löschen. Dazu den Eintrag aus `configs` entfernen, den
+Token **nicht** löschen (der Client braucht ihn, um die Anweisung
+abzuholen) und den Umfang eintragen:
+
+```json
+"wipe": { "laptop-beispiel": "managed" }
+```
+
+- `managed`: Der Client löscht die vom Relay bereitgestellten Mail- und
+  DAV-Konten.
+- `all`: Der Client löscht alle Konten und den Tresor mit allen lokalen
+  Daten und startet bei der Einrichtung.
+
+Der Client fragt beim Entsperren und danach stündlich nach; der Tunnel ist
+für diesen Token gesperrt (403). Jede Auslieferung steht im Log
+(„fernlöschen ausgeliefert“, Token-Name, IP, Umfang). Änderungen an
+`config.json` wirken nach einem Neustart des Relay. Ist der Client
+gelöscht, kann der Token entfernt werden.
 
 ## Sicherheit
 

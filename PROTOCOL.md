@@ -146,10 +146,43 @@ je 20 Einträge):
 - Der Client legt Passwörter nur im Schlüsselbund ab und behandelt diese
   Einträge als schreibgeschützt.
 
+## Remote-Wipe (`GET /v1/config`, Schema `smc-config.v2`)
+
+Ergänzung (Issue #20, Client Feature 40). Der Betreiber kann einen Client
+anweisen, Konten zu löschen, nachdem er dessen Config entfernt hat.
+
+- Betreiber: `"wipe": {"<token-name>": "managed" | "all"}` in
+  `config.json`. Der Token bleibt gültig; ein Name darf nicht zugleich in
+  `configs` stehen (Startfehler). Unbekannter Umfang ist ein Startfehler.
+- Antwort auf `GET /v1/config` mit diesem Token: `200`, dieselben
+  Kopfzeilen wie bei der Config, Inhalt genau:
+
+  ```json
+  {"version": 2, "wipe": {"scope": "managed"}}
+  ```
+
+  `scope`:
+  - `managed`: nur die über den Relay bereitgestellten Mail- und
+    DAV-Konten (die der Client über `id` aus `smc-config.v1` kennt)
+    samt ihrer Zugangsdaten und lokalen Daten löschen.
+  - `all`: alle Mail- und DAV-Konten (auch manuell eingerichtete) samt
+    Zugangsdaten im Schlüsselbund, das Relay-Token und den Tresor mit allen
+    lokalen Daten löschen; der Client beginnt bei der Einrichtung.
+- Ohne oder mit falschem Token gibt es nie eine Wipe-Anweisung (`401`,
+  Fehlversuche zählen wie beim Tunnel).
+- Tunnel mit diesem Token: `403` vor dem WebSocket-Aufbau.
+- Clients prüfen beim Entsperren und danach stündlich, nur entsperrt und
+  nur mit gespeichertem Token. Ältere Clients lehnen `version: 2` ab und
+  löschen nichts (sicherer Fehlerzustand). Der Client löscht nur auf eine
+  vollständig geprüfte Antwort (unbekannte Felder oder Werte: nichts
+  löschen) und nie auf `401`, `404`, `5xx` oder Netzfehler.
+
 ## Protokollierung
 
 Je Tunnel beim Öffnen („tunnel geöffnet“): Kennung, Token-Name, Ziel
 `host:port`, Zahl offener Tunnel des Tokens und insgesamt. Beim Ende
 („tunnel beendet“): Kennung, Token-Name, Ziel, Dauer, Bytes je Richtung,
 Ende-Grund, Zahl der danach noch offenen Tunnel. Je Config-Abruf: Token-Name, IP, Anzahl Konten und
-DAV-Server. Nie Nutzdaten, nie Tokens, nie Kopfzeilen, nie Config-Inhalte.
+DAV-Server. Je ausgelieferter Wipe-Anweisung („fernlöschen ausgeliefert“):
+Token-Name, IP, Umfang; je abgelehntem Tunnel eines Wipe-Tokens
+(„abgelehnt“, Grund „fernlöschen“): Token-Name, IP. Nie Nutzdaten, nie Tokens, nie Kopfzeilen, nie Config-Inhalte.

@@ -61,6 +61,10 @@ type Config struct {
 	// Client-Konfigurationen für GET /v1/config: Token-Name → Datei
 	// (Schema smc-config.v1). Ohne Eintrag liefert der Relay 404.
 	Configs map[string]string `json:"configs"`
+	// Remote-Wipe (Issue #20): Token-Name → Umfang „managed“ oder „all“.
+	// GET /v1/config liefert dann die Wipe-Anweisung (smc-config.v2), der
+	// Tunnel ist für diesen Token gesperrt. Nicht zusammen mit „configs“.
+	Wipe map[string]string `json:"wipe"`
 }
 
 // Standardwerte (siehe PROTOCOL.md).
@@ -135,6 +139,9 @@ func (c *Config) Validate() error {
 	if err := c.validateConfigs(); err != nil {
 		return err
 	}
+	if err := c.validateWipe(); err != nil {
+		return err
+	}
 	if (c.TLSCert == "") != (c.TLSKey == "") {
 		return errors.New("tls_cert und tls_key nur gemeinsam")
 	}
@@ -154,6 +161,27 @@ func (c *Config) Validate() error {
 	if c.TLSCert == "" {
 		if _, _, err := net.SplitHostPort(c.Listen); err != nil {
 			return fmt.Errorf("listen: %w", err)
+		}
+	}
+	return nil
+}
+
+// validateWipe: jeder Name ist ein Token, Umfang bekannt, keine Config
+// zugleich (gelöscht wird nur bei tatsächlich entfernter Config).
+func (c *Config) validateWipe() error {
+	names := map[string]bool{}
+	for _, t := range c.Tokens {
+		names[t.Name] = true
+	}
+	for name, scope := range c.Wipe {
+		if !names[name] {
+			return fmt.Errorf("wipe: kein Token mit Namen %q", name)
+		}
+		if !clientconfig.ValidWipeScope(scope) {
+			return fmt.Errorf(`wipe %q: Umfang muss "managed" oder "all" sein`, name)
+		}
+		if _, ok := c.Configs[name]; ok {
+			return fmt.Errorf("wipe %q: zugleich in configs; erst die Config entfernen", name)
 		}
 	}
 	return nil
