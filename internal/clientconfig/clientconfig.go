@@ -25,6 +25,15 @@ const Version = 1
 // WipeVersion ist die Schema-Version der Wipe-Anweisung (smc-config.v2).
 const WipeVersion = 2
 
+// AliasVersion ist die Schema-Version einer Config mit Aliasen je Account
+// (smc-config.v3, Issue #22): wie Version 1 plus optionales Feld
+// "aliases". Version 1 bleibt gültig, darf aber keine Aliase enthalten,
+// damit ältere Clients nie ein Feld erhalten, das sie ablehnen.
+const AliasVersion = 3
+
+// maxAliases ist die Höchstzahl der Aliase je Account.
+const maxAliases = 20
+
 // Umfänge des Remote-Wipe (PROTOCOL.md, „Remote-Wipe“).
 const (
 	WipeManaged = "managed"
@@ -81,6 +90,14 @@ type Account struct {
 	Password string `json:"password"`
 	IMAP     Server `json:"imap"`
 	SMTP     Server `json:"smtp"`
+	// Aliases: weitere Absenderadressen dieses Kontos (nur Version 3).
+	Aliases []Alias `json:"aliases,omitempty"`
+}
+
+// Alias ist eine weitere Absenderadresse eines Kontos.
+type Alias struct {
+	Email string `json:"email"`
+	Name  string `json:"name,omitempty"`
 }
 
 // Dav ist ein CalDAV-/CardDAV-Konto.
@@ -145,8 +162,8 @@ func Load(path string) (*Config, []byte, error) {
 
 // Validate prüft alle Felder.
 func (c *Config) Validate() error {
-	if c.Version != Version {
-		return fmt.Errorf("version muss %d sein", Version)
+	if c.Version != Version && c.Version != AliasVersion {
+		return fmt.Errorf("version muss %d oder %d sein", Version, AliasVersion)
 	}
 	if len(c.Accounts) == 0 && len(c.Dav) == 0 {
 		return errors.New("weder accounts noch dav angegeben")
@@ -178,6 +195,9 @@ func (c *Config) Validate() error {
 		if err := server(a.SMTP); err != nil {
 			return fmt.Errorf("%s.smtp: %w", at, err)
 		}
+		if err := aliases(c.Version, a); err != nil {
+			return fmt.Errorf("%s.aliases: %w", at, err)
+		}
 	}
 	for i, d := range c.Dav {
 		at := fmt.Sprintf("dav[%d]", i)
@@ -196,6 +216,36 @@ func (c *Config) Validate() error {
 		if err := secret(d.Password); err != nil {
 			return fmt.Errorf("%s.password: %w", at, err)
 		}
+	}
+	return nil
+}
+
+// aliases prüft die Aliase eines Accounts (nur in Version 3).
+func aliases(version int, a Account) error {
+	if a.Aliases == nil {
+		return nil
+	}
+	if version != AliasVersion {
+		return fmt.Errorf("nur ab version %d", AliasVersion)
+	}
+	if len(a.Aliases) > maxAliases {
+		return fmt.Errorf("höchstens %d", maxAliases)
+	}
+	seen := map[string]bool{strings.ToLower(a.Email): true}
+	for i, al := range a.Aliases {
+		if err := email(al.Email); err != nil {
+			return fmt.Errorf("[%d].email: %w", i, err)
+		}
+		if al.Name != "" {
+			if err := text(al.Name, 100); err != nil {
+				return fmt.Errorf("[%d].name: %w", i, err)
+			}
+		}
+		k := strings.ToLower(al.Email)
+		if seen[k] {
+			return fmt.Errorf("[%d].email: doppelt oder gleich der Kontoadresse", i)
+		}
+		seen[k] = true
 	}
 	return nil
 }
