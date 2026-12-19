@@ -146,6 +146,39 @@ je 20 Einträge):
 - Der Client legt Passwörter nur im Schlüsselbund ab und behandelt diese
   Einträge als schreibgeschützt.
 
+## Aliase (`GET /v1/config`, Schema `smc-config.v3`)
+
+Ergänzung (Issue #22, Client Feature 42). Version 3 ist Version 1 plus ein
+optionales Feld `aliases` je Eintrag in `accounts`: weitere Absenderadressen
+des Kontos, die der Client in der Absender-Auswahl anbietet.
+
+```json
+{
+  "version": 3,
+  "accounts": [
+    {
+      "id": "alice-mail",
+      "…": "wie Version 1",
+      "aliases": [
+        {"email": "info@example.org", "name": "Info"},
+        {"email": "support@example.org"}
+      ]
+    }
+  ],
+  "dav": []
+}
+```
+
+- `email`: gültige Adresse; höchstens 20 je Konto; ohne Rücksicht auf
+  Groß-/Kleinschreibung weder doppelt noch gleich der Kontoadresse.
+- `name`: optional, höchstens 100 Zeichen ohne Steuerzeichen.
+- Version 1 bleibt gültig, darf aber kein `aliases` enthalten (auch keine
+  leere Liste). So erhalten ältere Clients, die Version 3 nicht kennen, nie
+  ein Feld, das sie ablehnen; sie lehnen eine Config mit Version 3 als
+  Ganzes ab und ändern nichts.
+- Der Client übernimmt die Aliase verwalteter Konten schreibgeschützt und
+  ersetzt sie bei jedem Anwenden (fehlende Aliase werden entfernt).
+
 ## Remote-Wipe (`GET /v1/config`, Schema `smc-config.v2`)
 
 Ergänzung (Issue #20, Client Feature 40). Der Betreiber kann einen Client
