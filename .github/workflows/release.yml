@@ -131,6 +131,10 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.x"
+          # Neueste Patch-Version statt der zwischengespeicherten des Runners,
+          # damit Sicherheitskorrekturen der Standardbibliothek sofort greifen
+          # (govulncheck, z. B. GO-2026-7052/7038 erst ab 1.27.5).
+          check-latest: true
 
       - name: Tests
         if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
