@@ -210,12 +210,42 @@ anweisen, Konten zu löschen, nachdem er dessen Config entfernt hat.
   vollständig geprüfte Antwort (unbekannte Felder oder Werte: nichts
   löschen) und nie auf `401`, `404`, `5xx` oder Netzfehler.
 
+## Verschlüsselte Konfiguration (`GET /v1/config`, Schema `smc-config.v4`)
+
+Ergänzung (Issue #24, Client #169). Die Config liegt auf dem Relay nur
+verschlüsselt; der Relay kann sie nicht lesen, nur der Client mit dem
+Token.
+
+- Antwort auf `GET /v1/config`: `200`, dieselben Kopfzeilen wie bei
+  `smc-config.v1`, Inhalt genau (Base64url ohne Padding):
+
+  ```json
+  {"version": 4, "encrypted": true, "alg": "hkdf-sha256+xchacha20poly1305",
+   "salt": "…", "nonce": "…", "ciphertext": "…"}
+  ```
+
+- `salt`: 32 Byte, `nonce`: 24 Byte, beide zufällig je Verschlüsselung.
+- Schlüssel: `HKDF-SHA256(IKM = Token (32 Byte, aus Base64url), salt,
+  info = "smc-config.v4 key")`, 32 Byte.
+- Chiffre: XChaCha20-Poly1305 mit `nonce`; zusätzliche Daten
+  `smc-config.v4`. Klartext: eine Config nach `smc-config.v1` (bzw. `smc-config.v3`
+  mit Aliasen, sobald der Relay sie unterstützt).
+- Unbekannte Felder, andere `version`/`alg`, falsche Längen oder ein
+  Fehler beim Entschlüsseln: Der Client übernimmt nichts (sicherer
+  Fehlerzustand).
+- Übergangsweise liefert der Relay Klartext-Configs weiter als
+  `smc-config.v1` (ohne neues Feld, damit ältere Clients funktionieren).
+  Das Attribut `"encrypted": true` kennzeichnet die verschlüsselte Form.
+- Ältere Clients lehnen `version: 4` ab und übernehmen nichts.
+- Der Betreiber erzeugt die Datei mit `smc-relay token -seal` oder
+  `smc-relay seal` (README).
+
 ## Protokollierung
 
 Je Tunnel beim Öffnen („tunnel geöffnet“): Kennung, Token-Name, Ziel
 `host:port`, Zahl offener Tunnel des Tokens und insgesamt. Beim Ende
 („tunnel beendet“): Kennung, Token-Name, Ziel, Dauer, Bytes je Richtung,
-Ende-Grund, Zahl der danach noch offenen Tunnel. Je Config-Abruf: Token-Name, IP, Anzahl Konten und
-DAV-Server. Je ausgelieferter Wipe-Anweisung („fernlöschen ausgeliefert“):
+Ende-Grund, Zahl der danach noch offenen Tunnel. Je Config-Abruf: Token-Name, IP, ob verschlüsselt
+(`verschluesselt`), bei Klartext Anzahl Konten und DAV-Server. Je ausgelieferter Wipe-Anweisung („fernlöschen ausgeliefert“):
 Token-Name, IP, Umfang; je abgelehntem Tunnel eines Wipe-Tokens
 („abgelehnt“, Grund „fernlöschen“): Token-Name, IP. Nie Nutzdaten, nie Tokens, nie Kopfzeilen, nie Config-Inhalte.

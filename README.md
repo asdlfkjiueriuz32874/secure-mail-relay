@@ -115,6 +115,41 @@ Die Dateien enthalten Passwörter: Rechte `0600`, Eigentümer der
 Relay-Benutzer. Sie werden beim Start und bei jedem Abruf geprüft;
 Änderungen wirken ohne Neustart. Der Inhalt erscheint nie im Log.
 
+#### Verschlüsselt ablegen (empfohlen, `smc-config.v4`)
+
+Die Config wird mit einem Schlüssel verschlüsselt, der aus dem Token des
+Clients abgeleitet ist (HKDF-SHA256, XChaCha20-Poly1305). Auf dem Relay
+liegt nur der verschlüsselte Block; da der Relay vom Token nur
+`sha256(token)` kennt, kann er ihn nicht entschlüsseln. Nur der Client mit
+dem Token kann es.
+
+- Neuer Client: Token erzeugen und die Klartext-Config gleich verschlüsseln:
+
+  ```sh
+  smc-relay token -name laptop-beispiel -seal laptop-beispiel.klartext.json \
+    -out /etc/smc-relay/configs/laptop-beispiel.json
+  ```
+
+- Vorhandenes Token (z. B. bestehende Clients umstellen oder Config ändern):
+  Token über die Standardeingabe, nie als Argument:
+
+  ```sh
+  smc-relay seal -in laptop-beispiel.klartext.json \
+    -out /etc/smc-relay/configs/laptop-beispiel.neu.json
+  ```
+
+Die Klartext-Config wird vorher geprüft; die Zieldatei wird neu mit `0600`
+angelegt und nie überschrieben. Danach den Pfad in `configs` eintragen und
+die Klartext-Datei sicher löschen. Wer die Config später ändern will,
+braucht das Token des Clients oder gibt einen neuen Token aus (der Client
+übernimmt einen neuen Token erst, wenn der Relay ihn bestätigt).
+
+Übergangsweise werden Klartext-Configs (`smc-config.v1`) weiter
+ausgeliefert; der Relay warnt beim Start je Klartext-Config
+(„Klartext-Config (übergangsweise) …“). Verschlüsselte Dateien erkennt er am
+Attribut `"encrypted": true`; eine defekte verschlüsselte Datei wird nie als
+Klartext behandelt (Startfehler bzw. `500`).
+
 ### Remote-Wipe
 
 Wird die Config eines Nutzers entfernt, kann der Betreiber den Client

@@ -141,17 +141,27 @@ func Parse(data []byte) (*Config, error) {
 	return &c, c.Validate()
 }
 
-// Load liest eine Datei des Betreibers und prüft sie.
-func Load(path string) (*Config, []byte, error) {
-	// Pfad kommt aus der Relay-Konfiguration, nie aus dem Netz.
+// readFile liest eine Datei des Betreibers bis max Bytes (+1, damit
+// Parse „zu groß“ erkennt). Der Pfad kommt aus der Relay-Konfiguration,
+// nie aus dem Netz.
+func readFile(path string, max int) ([]byte, error) {
 	f, err := os.Open(filepath.Clean(path))
 	if err != nil {
-		return nil, nil, errors.New("config-datei nicht lesbar")
+		return nil, errors.New("config-datei nicht lesbar")
 	}
 	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, MaxBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, int64(max)+1))
 	if err != nil {
-		return nil, nil, errors.New("config-datei nicht lesbar")
+		return nil, errors.New("config-datei nicht lesbar")
+	}
+	return data, nil
+}
+
+// Load liest eine Klartext-Datei des Betreibers und prüft sie.
+func Load(path string) (*Config, []byte, error) {
+	data, err := readFile(path, MaxBytes)
+	if err != nil {
+		return nil, nil, err
 	}
 	c, err := Parse(data)
 	if err != nil {
