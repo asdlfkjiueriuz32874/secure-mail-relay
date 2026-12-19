@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"github.com/asdlfkjiueriuz32874/secure-mail-relay/internal/auth"
@@ -200,9 +201,22 @@ func (c *Config) validateConfigs() error {
 		if path == "" {
 			return fmt.Errorf("configs: Pfad für %q fehlt", name)
 		}
-		if _, _, err := clientconfig.Load(path); err != nil {
+		if _, err := clientconfig.LoadFile(path); err != nil {
 			return fmt.Errorf("configs %q: %w", name, err)
 		}
 	}
 	return nil
+}
+
+// PlaintextConfigs nennt die Token-Namen, deren Config noch unverschlüsselt
+// ist (übergangsweise erlaubt, Issue #24; Warnung beim Start). Sortiert.
+func (c *Config) PlaintextConfigs() []string {
+	var out []string
+	for name, path := range c.Configs {
+		if f, err := clientconfig.LoadFile(path); err == nil && !f.Encrypted() {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
 }

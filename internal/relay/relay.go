@@ -133,20 +133,33 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no config for this client", http.StatusNotFound)
 		return
 	}
-	c, _, err := clientconfig.Load(path)
+	f, err := clientconfig.LoadFile(path)
 	if err != nil {
 		// Fehlertext nennt nur Feld und Position, keine Werte.
 		s.o.Log.Error("config defekt", "client", name, "fehler", err.Error())
 		http.Error(w, "config unavailable", http.StatusInternalServerError)
 		return
 	}
+	if f.Encrypted() {
+		// smc-config.v3: unverändert ausliefern; der Relay kennt den
+		// Inhalt nicht (Issue #24).
+		body, err := json.Marshal(f.Sealed)
+		if err != nil {
+			http.Error(w, "config unavailable", http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, body)
+		s.o.Log.Info("config ausgeliefert", "client", name, "remote", ip, "verschluesselt", true)
+		return
+	}
+	c := f.Plain
 	body, err := json.Marshal(c)
 	if err != nil {
 		http.Error(w, "config unavailable", http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, body)
-	s.o.Log.Info("config ausgeliefert", "client", name, "remote", ip,
+	s.o.Log.Info("config ausgeliefert", "client", name, "remote", ip, "verschluesselt", false,
 		"konten", len(c.Accounts), "dav", len(c.Dav))
 }
 
