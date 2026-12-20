@@ -213,8 +213,14 @@ anweisen, Konten zu löschen, nachdem er dessen Config entfernt hat.
 ## Verschlüsselte Konfiguration (`GET /v1/config`, Schema `smc-config.v4`)
 
 Ergänzung (Issue #24, Client #169). Die Config liegt auf dem Relay nur
-verschlüsselt; der Relay kann sie nicht lesen, nur der Client mit dem
-Token.
+verschlüsselt; wer nur die gespeicherten Dateien des Relay hat (Token-Hashes
+und Ciphertext), kann sie nicht lesen, nur der Client mit dem Token.
+
+Vertrauensmodell (Issue #28): Der Schlüssel stammt aus dem Bearer-Token.
+Ein aktiv betriebener Relay oder ein TLS-Endpunkt, der den Client-Verkehr
+terminiert, sieht das Token und kann Configs entschlüsseln, ersetzen und
+Wipe-Anweisungen versiegeln. Der Schutz gilt gegen passive Leser, nicht
+gegen den aktiven Betreiber; dieser ist voll vertrauenswürdig.
 
 - Antwort auf `GET /v1/config`: `200`, dieselben Kopfzeilen wie bei
   `smc-config.v1`, Inhalt genau (Base64url ohne Padding):
@@ -233,12 +239,37 @@ Token.
 - Unbekannte Felder, andere `version`/`alg`, falsche Längen oder ein
   Fehler beim Entschlüsseln: Der Client übernimmt nichts (sicherer
   Fehlerzustand).
-- Übergangsweise liefert der Relay Klartext-Configs weiter als
-  `smc-config.v1` (ohne neues Feld, damit ältere Clients funktionieren).
+- Für ältere Clients liefert der Relay Klartext-Configs weiter als
+  `smc-config.v1` (ohne neues Feld). Clients ab #184 nehmen vom Relay nur
+  noch `smc-config.v4` an und lehnen Klartext (v1, v2, v3) ab.
   Das Attribut `"encrypted": true` kennzeichnet die verschlüsselte Form.
 - Ältere Clients lehnen `version: 4` ab und übernehmen nichts.
 - Der Betreiber erzeugt die Datei mit `smc-relay token -seal` oder
   `smc-relay seal` (README).
+
+## Versiegelte Wipe-Anweisung (Fassung 2026-12-20, Issue #29, Client #184)
+
+Clients ab #184 führen Remote-Wipe nur noch versiegelt aus. Antwort auf
+`GET /v1/config` ist ein `smc-config.v4`-Rahmen wie oben; der Klartext darin
+ist:
+
+```json
+{"version": 2, "wipe": {"scope": "managed"}, "id": "w-…", "issued": 1797000000}
+```
+
+- `id`: Einmal-Kennung, 16–64 Zeichen `A-Z a-z 0-9 - _` (`smc-relay seal
+  -wipe` erzeugt `w-` und 128 Bit Base64url). Der Client führt jede
+  Kennung höchstens einmal aus und vermerkt sie vor dem Löschen in seinem
+  Protokoll (Replay-Schutz).
+- `issued`: Unix-Zeit in Sekunden; höchstens 24 Stunden in der Zukunft.
+- Unbekannte Felder oder Werte: nichts löschen.
+- Betreiber: `smc-relay seal -wipe managed|all -out <datei>` (Token wie bei
+  `seal`), dann `"wipe_files": {"<token-name>": "<datei>"}` zusätzlich zu
+  `"wipe"`. Die Datei muss versiegelt sein (Startfehler sonst). Ohne
+  Eintrag liefert der Relay die Klartext-Anweisung für ältere Clients und
+  warnt beim Start.
+- Der Client kann den Umfang lokal begrenzen (nichts, nur verwaltete Konten,
+  alles); ein größerer Umfang wird abgelehnt und protokolliert.
 
 ## Protokollierung
 
@@ -247,5 +278,5 @@ Je Tunnel beim Öffnen („tunnel geöffnet“): Kennung, Token-Name, Ziel
 („tunnel beendet“): Kennung, Token-Name, Ziel, Dauer, Bytes je Richtung,
 Ende-Grund, Zahl der danach noch offenen Tunnel. Je Config-Abruf: Token-Name, IP, ob verschlüsselt
 (`verschluesselt`), bei Klartext Anzahl Konten und DAV-Server. Je ausgelieferter Wipe-Anweisung („fernlöschen ausgeliefert“):
-Token-Name, IP, Umfang; je abgelehntem Tunnel eines Wipe-Tokens
+Token-Name, IP, Umfang, ob versiegelt (`verschluesselt`; nie die Kennung); je abgelehntem Tunnel eines Wipe-Tokens
 („abgelehnt“, Grund „fernlöschen“): Token-Name, IP. Nie Nutzdaten, nie Tokens, nie Kopfzeilen, nie Config-Inhalte.

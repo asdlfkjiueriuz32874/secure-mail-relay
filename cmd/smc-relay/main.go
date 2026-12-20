@@ -122,13 +122,14 @@ const defaultSealEnvVar = "SMC_RELAY_TOKEN"
 func seal(args []string, stdin io.Reader) error {
 	fs := flag.NewFlagSet("seal", flag.ContinueOnError)
 	in := fs.String("in", "", "Klartext-Config (smc-config.v1); - = stdin")
+	wipe := fs.String("wipe", "", "statt -in: versiegelte Wipe-Anweisung mit Umfang managed oder all (Issue #29)")
 	out := fs.String("out", "", "Zieldatei der verschlüsselten Config (wird neu angelegt); - = stdout")
 	tokenEnv := fs.String("token-env", defaultSealEnvVar, "Umgebungsvariable mit dem Token")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *in == "" || *out == "" {
-		return errors.New("-in und -out fehlen")
+	if *out == "" || (*in == "") == (*wipe == "") {
+		return errors.New("-out und genau eines von -in oder -wipe angeben")
 	}
 	if *tokenEnv == "" {
 		return errors.New("-token-env darf nicht leer sein")
@@ -148,6 +149,14 @@ func seal(args []string, stdin io.Reader) error {
 	if t == "" {
 		return errors.New("token fehlt")
 	}
+	if *wipe != "" {
+		id, err := sealWipeTo(t, *wipe, *out, now())
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "Wipe-Anweisung %q versiegelt (Kennung %s); unter \"wipe\" und \"wipe_files\" eintragen.\n", *wipe, id)
+		return nil
+	}
 	if err := sealTo(t, *in, *out, stdin); err != nil {
 		return err
 	}
@@ -157,6 +166,39 @@ func seal(args []string, stdin io.Reader) error {
 	}
 	fmt.Fprintf(os.Stderr, "Verschlüsselt: %s (sha256 des Tokens: %s). Die Klartext-Config danach sicher löschen.\n", ziel, auth.Hash(t))
 	return nil
+}
+
+// now ist die Uhr für „seal -wipe“ (Tests ersetzen sie).
+var now = time.Now
+
+// sealWipeTo versiegelt eine Wipe-Anweisung und schreibt sie wie sealTo
+// (Datei 0600, nie überschreiben; "-" = stdout). Gibt die Kennung zurück.
+func sealWipeTo(token, scope, out string, at time.Time) (string, error) {
+	sealed, id, err := clientconfig.SealWipe(token, scope, at)
+	if err != nil {
+		return "", err
+	}
+	return id, writeSealed(sealed, out)
+}
+
+// writeSealed schreibt eine versiegelte Datei (0600, nie überschreiben)
+// oder auf stdout ("-").
+func writeSealed(sealed []byte, out string) error {
+	if out == "-" {
+		if _, err := stdout.Write(append(sealed, '\n')); err != nil {
+			return errors.New("stdout nicht schreibbar")
+		}
+		return nil
+	}
+	f, err := os.OpenFile(filepath.Clean(out), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return errors.New("zieldatei nicht anlegbar (existiert sie schon?)")
+	}
+	if _, err := f.Write(append(sealed, '\n')); err != nil {
+		_ = f.Close()
+		return errors.New("zieldatei nicht schreibbar")
+	}
+	return f.Close()
 }
 
 // sealTo liest und prüft die Klartext-Config, verschlüsselt sie für das
@@ -181,21 +223,7 @@ func sealTo(token, in, out string, stdin io.Reader) error {
 	if err != nil {
 		return err
 	}
-	if out == "-" {
-		if _, err := stdout.Write(append(sealed, '\n')); err != nil {
-			return errors.New("stdout nicht schreibbar")
-		}
-		return nil
-	}
-	f, err := os.OpenFile(filepath.Clean(out), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return errors.New("zieldatei nicht anlegbar (existiert sie schon?)")
-	}
-	if _, err := f.Write(append(sealed, '\n')); err != nil {
-		_ = f.Close()
-		return errors.New("zieldatei nicht schreibbar")
-	}
-	return f.Close()
+	return writeSealed(sealed, out)
 }
 
 func serve(args []string) error {
@@ -229,6 +257,7 @@ func serve(args []string) error {
 		AuthFailPerMinute: cfg.AuthFailPerMinute,
 		Configs:           cfg.Configs,
 		Wipe:              cfg.Wipe,
+		WipeFiles:         cfg.WipeFiles,
 		Log:               log,
 	})
 	srv := &http.Server{
@@ -247,7 +276,10 @@ func serve(args []string) error {
 	go func() {
 		log.Info("relay startet", "listen", cfg.Listen, "tls", cfg.TLSCert != "", "version", version)
 		for _, name := range cfg.PlaintextConfigs() {
-			log.Warn("Klartext-Config (übergangsweise): mit „smc-relay seal“ verschlüsseln", "client", name)
+			log.Warn("Klartext-Config: Clients ab #184 nehmen sie nicht mehr an; mit „smc-relay seal“ verschlüsseln", "client", name)
+		}
+		for _, name := range cfg.UnsealedWipes() {
+			log.Warn("Remote-Wipe ohne versiegelte Anweisung: Clients ab #184 führen ihn nicht aus; mit „smc-relay seal -wipe“ erzeugen und unter wipe_files eintragen", "client", name)
 		}
 		if cfg.PlainOnNetwork() {
 			log.Warn("Klartext-HTTP auf allen Schnittstellen (allow_plain_http): nur hinter einem TLS-Load-Balancer in einem vertrauenswürdigen Netz betreiben", "listen", cfg.Listen)

@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"time"
 
 	"golang.org/x/crypto/chacha20poly1305"
 )
@@ -89,6 +90,53 @@ func sealWith(token string, plain, salt, nonce []byte) ([]byte, error) {
 	if _, err := Parse(plain); err != nil {
 		return nil, err
 	}
+	return sealRaw(token, plain, salt, nonce)
+}
+
+// SealedWipe ist der Klartext einer versiegelten Wipe-Anweisung (Issue #29,
+// Client #184): smc-config.v2 mit Einmal-Kennung und Ausstellungszeit.
+type SealedWipe struct {
+	Version int        `json:"version"`
+	Wipe    WipeDetail `json:"wipe"`
+	ID      string     `json:"id"`
+	Issued  int64      `json:"issued"`
+}
+
+// SealWipe versiegelt eine Wipe-Anweisung für das Token. Die Kennung ist
+// zufällig (128 Bit, Base64url); der Client führt jede Kennung höchstens
+// einmal aus. Gibt die versiegelte Datei und die Kennung zurück.
+func SealWipe(token, scope string, now time.Time) ([]byte, string, error) {
+	if !ValidWipeScope(scope) {
+		return nil, "", errors.New(`wipe muss "managed" oder "all" sein`)
+	}
+	raw := make([]byte, 16)
+	if _, err := io.ReadFull(rand.Reader, raw); err != nil {
+		return nil, "", errors.New("zufall nicht verfügbar")
+	}
+	id := "w-" + b64.EncodeToString(raw)
+	plain, err := json.Marshal(SealedWipe{
+		Version: WipeVersion,
+		Wipe:    WipeDetail{Scope: scope},
+		ID:      id,
+		Issued:  now.Unix(),
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	salt := make([]byte, saltLen)
+	nonce := make([]byte, chacha20poly1305.NonceSizeX)
+	if _, err := io.ReadFull(rand.Reader, salt); err != nil {
+		return nil, "", errors.New("zufall nicht verfügbar")
+	}
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return nil, "", errors.New("zufall nicht verfügbar")
+	}
+	out, err := sealRaw(token, plain, salt, nonce)
+	return out, id, err
+}
+
+// sealRaw verschlüsselt einen bereits geprüften Klartext.
+func sealRaw(token string, plain, salt, nonce []byte) ([]byte, error) {
 	key, err := tokenKey(token, salt)
 	if err != nil {
 		return nil, err
@@ -145,6 +193,34 @@ func ParseSealed(data []byte) (*Sealed, error) {
 // Open entschlüsselt mit dem Token und prüft den Klartext (für das
 // Werkzeug des Betreibers und Tests; der Relay selbst ruft es nie auf).
 func Open(token string, data []byte) (*Config, error) {
+	plain, err := openRaw(token, data)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(plain)
+}
+
+// OpenWipe entschlüsselt eine versiegelte Wipe-Anweisung und prüft sie
+// streng (wie der Client, Issue #29).
+func OpenWipe(token string, data []byte) (*SealedWipe, error) {
+	plain, err := openRaw(token, data)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(plain))
+	dec.DisallowUnknownFields()
+	var w SealedWipe
+	if err := dec.Decode(&w); err != nil {
+		return nil, errors.New("wipe-anweisung ungültig")
+	}
+	if w.Version != WipeVersion || !ValidWipeScope(w.Wipe.Scope) || len(w.ID) < 16 || len(w.ID) > 64 || w.Issued <= 0 {
+		return nil, errors.New("wipe-anweisung ungültig")
+	}
+	return &w, nil
+}
+
+// openRaw entschlüsselt den Rahmen und gibt den ungeprüften Klartext zurück.
+func openRaw(token string, data []byte) ([]byte, error) {
 	s, err := ParseSealed(data)
 	if err != nil {
 		return nil, err
@@ -164,7 +240,7 @@ func Open(token string, data []byte) (*Config, error) {
 	if err != nil {
 		return nil, errors.New("entschlüsseln fehlgeschlagen (falsches Token oder veränderte Daten)")
 	}
-	return Parse(plain)
+	return plain, nil
 }
 
 // isSealed erkennt eine verschlüsselte Config am Feld "encrypted": true.
