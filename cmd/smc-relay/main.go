@@ -109,9 +109,9 @@ var (
 	getenv           = os.Getenv
 )
 
-// DefaultTokenEnv ist die Umgebungsvariable, aus der „seal“ das Token liest
+// defaultSealEnvVar ist die Umgebungsvariable, aus der „seal“ das Token liest
 // (Issue #26, für Automatisierung).
-const DefaultTokenEnv = "SMC_RELAY_TOKEN"
+const defaultSealEnvVar = "SMC_RELAY_TOKEN"
 
 // seal verschlüsselt eine Klartext-Config für ein vorhandenes Token.
 //
@@ -123,7 +123,7 @@ func seal(args []string, stdin io.Reader) error {
 	fs := flag.NewFlagSet("seal", flag.ContinueOnError)
 	in := fs.String("in", "", "Klartext-Config (smc-config.v1); - = stdin")
 	out := fs.String("out", "", "Zieldatei der verschlüsselten Config (wird neu angelegt); - = stdout")
-	tokenEnv := fs.String("token-env", DefaultTokenEnv, "Umgebungsvariable mit dem Token")
+	tokenEnv := fs.String("token-env", defaultSealEnvVar, "Umgebungsvariable mit dem Token")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
