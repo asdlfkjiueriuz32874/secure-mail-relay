@@ -138,6 +138,21 @@ dem Token kann es.
     -out /etc/smc-relay/configs/laptop-beispiel.neu.json
   ```
 
+- Automatisierung (z. B. CI, Ansible): Token aus der Umgebungsvariable
+  `SMC_RELAY_TOKEN` (Name mit `-token-env` änderbar), Klartext-Config von
+  stdin (`-in -`), Ergebnis auf stdout (`-out -`; Meldungen auf stderr):
+
+  ```sh
+  SMC_RELAY_TOKEN="$TOKEN" smc-relay seal -in - -out - \
+    < laptop-beispiel.klartext.json > laptop-beispiel.json
+  ```
+
+  Bei `-in -` ist die Umgebungsvariable Pflicht (stdin trägt die Config).
+  Das Token steht nie in den Argumenten. Hinweis: Umgebungsvariablen sind
+  für Prozesse desselben Benutzers lesbar; Variable nur für diesen Aufruf
+  setzen. `smc-relay token -seal -` liest die Klartext-Config ebenfalls von
+  stdin (Ziel dann eine Datei, da stdout das neue Token trägt).
+
 Die Klartext-Config wird vorher geprüft; die Zieldatei wird neu mit `0600`
 angelegt und nie überschrieben. Danach den Pfad in `configs` eintragen und
 die Klartext-Datei sicher löschen. Wer die Config später ändern will,
