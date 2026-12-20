@@ -3,6 +3,7 @@
 //	smc-relay serve -config /etc/smc-relay/config.json
 //	smc-relay token -name laptop [-seal klartext.json -out laptop.config.json]
 //	smc-relay seal -in klartext.json -out laptop.config.json   (Token über stdin)
+//	SMC_RELAY_TOKEN=… smc-relay seal -in - -out -              (Automatisierung)
 package main
 
 import (
@@ -58,13 +59,13 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "Aufruf: smc-relay serve -config <datei> | token -name <client> [-seal <klartext.json> -out <datei>] | seal -in <klartext.json> -out <datei> (Token über stdin) | version")
+	fmt.Fprintln(os.Stderr, "Aufruf: smc-relay serve -config <datei> | token -name <client> [-seal <klartext.json> -out <datei>] | seal -in <klartext.json|-> -out <datei|-> [-token-env NAME] (Token aus $SMC_RELAY_TOKEN oder stdin) | version")
 }
 
 func token(args []string) error {
 	fs := flag.NewFlagSet("token", flag.ContinueOnError)
 	name := fs.String("name", "", "Name des Clients (z. B. laptop-andreas)")
-	in := fs.String("seal", "", "Klartext-Config (smc-config.v1), die für dieses Token verschlüsselt wird")
+	in := fs.String("seal", "", "Klartext-Config (smc-config.v1), die für dieses Token verschlüsselt wird; - = stdin")
 	out := fs.String("out", "", "Zieldatei der verschlüsselten Config (wird neu angelegt)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -75,12 +76,16 @@ func token(args []string) error {
 	if (*in == "") != (*out == "") {
 		return errors.New("-seal und -out nur zusammen")
 	}
+	if *out == "-" {
+		// stdout trägt hier das neue Token; die Config gehört in eine Datei.
+		return errors.New("-out - ist bei token nicht möglich (das Token steht auf stdout)")
+	}
 	t, err := auth.NewToken()
 	if err != nil {
 		return err
 	}
 	if *in != "" {
-		if err := sealFile(t, *in, *out); err != nil {
+		if err := sealTo(t, *in, *out, os.Stdin); err != nil {
 			return err
 		}
 	}
@@ -98,45 +103,89 @@ func token(args []string) error {
 	return nil
 }
 
-// seal verschlüsselt eine Klartext-Config für ein vorhandenes Token. Das
-// Token kommt über stdin (nie als Argument, damit es nicht in der
-// Shell-Historie oder Prozessliste steht).
+// Für Tests austauschbar: Standardausgabe und Umgebung.
+var (
+	stdout io.Writer = os.Stdout
+	getenv           = os.Getenv
+)
+
+// DefaultTokenEnv ist die Umgebungsvariable, aus der „seal“ das Token liest
+// (Issue #26, für Automatisierung).
+const DefaultTokenEnv = "SMC_RELAY_TOKEN"
+
+// seal verschlüsselt eine Klartext-Config für ein vorhandenes Token.
+//
+// Token: aus der Umgebungsvariable (Standard SMC_RELAY_TOKEN, -token-env),
+// sonst von stdin; nie als Argument (Shell-Historie, Prozessliste).
+// -in -: Klartext-Config von stdin (dann ist die Variable Pflicht).
+// -out -: verschlüsselte Config auf stdout; Meldungen gehen auf stderr.
 func seal(args []string, stdin io.Reader) error {
 	fs := flag.NewFlagSet("seal", flag.ContinueOnError)
-	in := fs.String("in", "", "Klartext-Config (smc-config.v1)")
-	out := fs.String("out", "", "Zieldatei der verschlüsselten Config (wird neu angelegt)")
+	in := fs.String("in", "", "Klartext-Config (smc-config.v1); - = stdin")
+	out := fs.String("out", "", "Zieldatei der verschlüsselten Config (wird neu angelegt); - = stdout")
+	tokenEnv := fs.String("token-env", DefaultTokenEnv, "Umgebungsvariable mit dem Token")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *in == "" || *out == "" {
 		return errors.New("-in und -out fehlen")
 	}
-	fmt.Fprintln(os.Stderr, "Token eingeben (eine Zeile):")
-	line, err := bufio.NewReader(io.LimitReader(stdin, 256)).ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return errors.New("token nicht lesbar")
+	if *tokenEnv == "" {
+		return errors.New("-token-env darf nicht leer sein")
 	}
-	t := strings.TrimSpace(line)
+	t := strings.TrimSpace(getenv(*tokenEnv))
+	if t == "" {
+		if *in == "-" {
+			return fmt.Errorf("bei -in - kommt die Config von stdin: Token über die Umgebungsvariable %s übergeben", *tokenEnv)
+		}
+		fmt.Fprintln(os.Stderr, "Token eingeben (eine Zeile):")
+		line, err := bufio.NewReader(io.LimitReader(stdin, 256)).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return errors.New("token nicht lesbar")
+		}
+		t = strings.TrimSpace(line)
+	}
 	if t == "" {
 		return errors.New("token fehlt")
 	}
-	if err := sealFile(t, *in, *out); err != nil {
+	if err := sealTo(t, *in, *out, stdin); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "Verschlüsselt: %s (sha256 des Tokens: %s). Die Klartext-Datei danach sicher löschen.\n", *out, auth.Hash(t))
+	ziel := *out
+	if ziel == "-" {
+		ziel = "stdout"
+	}
+	fmt.Fprintf(os.Stderr, "Verschlüsselt: %s (sha256 des Tokens: %s). Die Klartext-Config danach sicher löschen.\n", ziel, auth.Hash(t))
 	return nil
 }
 
-// sealFile liest und prüft die Klartext-Config, verschlüsselt sie für das
-// Token und legt die Zieldatei neu an (0600, nie überschreiben).
-func sealFile(token, in, out string) error {
-	plain, err := os.ReadFile(filepath.Clean(in))
+// sealTo liest und prüft die Klartext-Config, verschlüsselt sie für das
+// Token und legt die Zieldatei neu an (0600, nie überschreiben). "-" als
+// Quelle liest stdin (höchstens clientconfig.MaxBytes), "-" als Ziel
+// schreibt auf stdout.
+func sealTo(token, in, out string, stdin io.Reader) error {
+	var plain []byte
+	var err error
+	if in == "-" {
+		if stdin == nil {
+			return errors.New("stdin nicht verfügbar")
+		}
+		plain, err = io.ReadAll(io.LimitReader(stdin, clientconfig.MaxBytes+1))
+	} else {
+		plain, err = os.ReadFile(filepath.Clean(in))
+	}
 	if err != nil {
 		return errors.New("klartext-config nicht lesbar")
 	}
 	sealed, err := clientconfig.Seal(token, plain)
 	if err != nil {
 		return err
+	}
+	if out == "-" {
+		if _, err := stdout.Write(append(sealed, '\n')); err != nil {
+			return errors.New("stdout nicht schreibbar")
+		}
+		return nil
 	}
 	f, err := os.OpenFile(filepath.Clean(out), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
