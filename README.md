@@ -159,9 +159,10 @@ die Klartext-Datei sicher löschen. Wer die Config später ändern will,
 braucht das Token des Clients oder gibt einen neuen Token aus (der Client
 übernimmt einen neuen Token erst, wenn der Relay ihn bestätigt).
 
-Übergangsweise werden Klartext-Configs (`smc-config.v1`) weiter
-ausgeliefert; der Relay warnt beim Start je Klartext-Config
-(„Klartext-Config (übergangsweise) …“). Verschlüsselte Dateien erkennt er am
+Klartext-Configs (`smc-config.v1`) liefert der Relay für ältere Clients
+weiter aus; aktuelle Clients (ab Client #184) nehmen sie nicht mehr an. Der
+Relay warnt beim Start je Klartext-Config („Klartext-Config: Clients ab #184
+…“). Verschlüsselte Dateien erkennt er am
 Attribut `"encrypted": true`; eine defekte verschlüsselte Datei wird nie als
 Klartext behandelt (Startfehler bzw. `500`).
 
@@ -181,6 +182,27 @@ abzuholen) und den Umfang eintragen:
 - `all`: Der Client löscht alle Konten und den Tresor mit allen lokalen
   Daten und startet bei der Einrichtung.
 
+Aktuelle Clients (ab Client #184) führen nur versiegelte Anweisungen aus.
+Der Relay kennt das Token nur als Hash und kann sie nicht selbst
+versiegeln; der Betreiber erzeugt sie mit dem Token des Clients:
+
+```sh
+SMC_RELAY_TOKEN="$TOKEN" smc-relay seal -wipe managed -out wipe-laptop.json
+```
+
+und trägt sie zusätzlich ein:
+
+```json
+"wipe": { "laptop-beispiel": "managed" },
+"wipe_files": { "laptop-beispiel": "/etc/smc-relay/wipe-laptop.json" }
+```
+
+Jede Anweisung hat eine zufällige Einmal-Kennung; der Client führt sie
+höchstens einmal aus. Für einen erneuten Wipe eine neue Anweisung
+versiegeln. Ohne `wipe_files` liefert der Relay die Klartext-Anweisung für
+ältere Clients und warnt beim Start. Der Client kann den Umfang lokal
+begrenzen (Einstellung, nur mit Master-Passwort).
+
 Der Client fragt beim Entsperren und danach stündlich nach; der Tunnel ist
 für diesen Token gesperrt (403). Jede Auslieferung steht im Log
 („fernlöschen ausgeliefert“, Token-Name, IP, Umfang). Änderungen an
@@ -195,6 +217,13 @@ gelöscht, kann der Token entfernt werden.
   Multicast-Adressen sind verboten (Schutz des internen Netzes).
 - Protokoll ohne Nutzdaten, Tokens oder Kopfzeilen.
 - Keine Kompression auf dem WebSocket.
+- Vertrauensmodell (Issue #28): Verschlüsselte Configs (`smc-config.v4`)
+  schützen gegen passive Leser der Relay-Festplatte (dort liegen nur
+  Token-Hashes und Ciphertext). Der Schlüssel stammt aus dem Bearer-Token.
+  Ein aktiv betriebener Relay oder ein TLS-Endpunkt, der den Client-Verkehr
+  terminiert, sieht das Token und kann damit Configs entschlüsseln,
+  ersetzen und Wipe-Anweisungen versiegeln. Betreiber und TLS-Endpunkt
+  sind daher voll vertrauenswürdig.
 
 ## Entwicklung
 

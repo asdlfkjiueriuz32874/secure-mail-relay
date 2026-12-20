@@ -66,6 +66,10 @@ type Config struct {
 	// GET /v1/config liefert dann die Wipe-Anweisung (smc-config.v2), der
 	// Tunnel ist für diesen Token gesperrt. Nicht zusammen mit „configs“.
 	Wipe map[string]string `json:"wipe"`
+	// Versiegelte Wipe-Anweisungen (Issue #29): Token-Name → Datei aus
+	// „smc-relay seal -wipe“. Clients ab #184 führen nur diese aus; ohne
+	// Eintrag liefert der Relay weiter die Klartext-Anweisung (ältere Clients).
+	WipeFiles map[string]string `json:"wipe_files"`
 }
 
 // Standardwerte (siehe PROTOCOL.md).
@@ -185,7 +189,35 @@ func (c *Config) validateWipe() error {
 			return fmt.Errorf("wipe %q: zugleich in configs; erst die Config entfernen", name)
 		}
 	}
+	for name, path := range c.WipeFiles {
+		if _, ok := c.Wipe[name]; !ok {
+			return fmt.Errorf("wipe_files %q: kein Eintrag in wipe", name)
+		}
+		if path == "" {
+			return fmt.Errorf("wipe_files: Pfad für %q fehlt", name)
+		}
+		f, err := clientconfig.LoadFile(path)
+		if err != nil {
+			return fmt.Errorf("wipe_files %q: %w", name, err)
+		}
+		if !f.Encrypted() {
+			return fmt.Errorf("wipe_files %q: Datei ist nicht versiegelt (smc-relay seal -wipe)", name)
+		}
+	}
 	return nil
+}
+
+// UnsealedWipes nennt Wipe-Tokens ohne versiegelte Anweisung (Warnung beim
+// Start: Clients ab #184 führen sie nicht aus). Sortiert.
+func (c *Config) UnsealedWipes() []string {
+	var out []string
+	for name := range c.Wipe {
+		if _, ok := c.WipeFiles[name]; !ok {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // validateConfigs: jeder Name ist ein Token, jede Datei ist gültig.

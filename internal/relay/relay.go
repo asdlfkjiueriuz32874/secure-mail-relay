@@ -52,7 +52,10 @@ type Options struct {
 	// Wipe: Token-Name → Umfang des Remote-Wipe („managed“/„all“). Für
 	// diese Tokens liefert /v1/config die Wipe-Anweisung; Tunnel: 403.
 	Wipe map[string]string
-	Log  *slog.Logger
+	// WipeFiles: Token-Name → versiegelte Wipe-Anweisung (Issue #29); wird
+	// statt der Klartext-Anweisung ausgeliefert.
+	WipeFiles map[string]string
+	Log       *slog.Logger
 	// Now ersetzt die Uhr (Tests).
 	Now func() time.Time
 }
@@ -116,6 +119,24 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if scope, ok := s.o.Wipe[name]; ok {
+		if path, sealed := s.o.WipeFiles[name]; sealed {
+			// Versiegelt (Issue #29): unverändert ausliefern; der Relay
+			// kennt Inhalt und Kennung nicht.
+			f, err := clientconfig.LoadFile(path)
+			if err != nil || !f.Encrypted() {
+				s.o.Log.Error("fernlöschen defekt", "client", name, "fehler", "versiegelte Anweisung nicht lesbar")
+				http.Error(w, "config unavailable", http.StatusInternalServerError)
+				return
+			}
+			body, err := json.Marshal(f.Sealed)
+			if err != nil {
+				http.Error(w, "config unavailable", http.StatusInternalServerError)
+				return
+			}
+			writeJSON(w, body)
+			s.o.Log.Warn("fernlöschen ausgeliefert", "client", name, "remote", ip, "umfang", scope, "verschluesselt", true)
+			return
+		}
 		wipe, err := clientconfig.NewWipe(scope)
 		if err != nil {
 			s.o.Log.Error("fernlöschen defekt", "client", name, "fehler", err.Error())
@@ -124,7 +145,7 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 		}
 		body, _ := json.Marshal(wipe)
 		writeJSON(w, body)
-		s.o.Log.Warn("fernlöschen ausgeliefert", "client", name, "remote", ip, "umfang", scope)
+		s.o.Log.Warn("fernlöschen ausgeliefert", "client", name, "remote", ip, "umfang", scope, "verschluesselt", false)
 		return
 	}
 	path, ok := s.o.Configs[name]
