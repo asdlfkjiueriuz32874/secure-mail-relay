@@ -200,8 +200,8 @@ und trägt sie zusätzlich ein:
 Jede Anweisung hat eine zufällige Einmal-Kennung; der Client führt sie
 höchstens einmal aus. Für einen erneuten Wipe eine neue Anweisung
 versiegeln. Ohne `wipe_files` liefert der Relay die Klartext-Anweisung für
-ältere Clients und warnt beim Start. Der Client kann den Umfang lokal
-begrenzen (Einstellung, nur mit Master-Passwort).
+ältere Clients und warnt beim Start. Den Umfang legt allein der Relay
+fest; der Client führt ihn vollständig aus (keine Begrenzung im Client).
 
 Der Client fragt beim Entsperren und danach stündlich nach; der Tunnel ist
 für diesen Token gesperrt (403). Jede Auslieferung steht im Log

@@ -268,8 +268,9 @@ ist:
   `"wipe"`. Die Datei muss versiegelt sein (Startfehler sonst). Ohne
   Eintrag liefert der Relay die Klartext-Anweisung für ältere Clients und
   warnt beim Start.
-- Der Client kann den Umfang lokal begrenzen (nichts, nur verwaltete Konten,
-  alles); ein größerer Umfang wird abgelehnt und protokolliert.
+- Den Umfang legt allein der Relay fest: Der Client führt jede gültige
+  Anweisung vollständig aus und kann den Umfang nicht begrenzen (Client
+  #186, Entscheidung 2026-12-20).
 
 ## Protokollierung
 
