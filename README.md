@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/bilder/header.png" alt="secure-mail-relay: Der Client baut einen wss-Tunnel zum Relay auf, der Relay verbindet per TCP mit dem Mail- bzw. DAV-Server; TLS läuft durchgehend vom Client bis zum Zielserver" width="100%"></p>
+
 # secure-mail-relay
 
 WebSocket-Relay (wss://) für den Secure Mailclient. Der Client kann alle
@@ -6,6 +8,27 @@ Bilder) über diesen Dienst leiten. Der Relay reicht die Bytes 1:1 durch;
 die TLS-Sitzung zum Mail- bzw. DAV-Server endet erst am Zielserver. Der
 Betreiber sieht nur Ziel, Zeitpunkte und Datenmenge, nie Inhalte oder
 Zugangsdaten. Protokoll: [PROTOCOL.md](PROTOCOL.md).
+
+## So arbeitet der Relay
+
+1. **Client verbindet sich** per `wss://` mit dem Relay und meldet sich mit seinem Token an (eines je Gerät).
+2. **Relay prüft das Ziel**: nur erlaubte Ports und Hosts, keine privaten oder internen Adressen.
+3. **Relay reicht die Bytes durch.** Die TLS-Verbindung zum Mail- bzw. DAV-Server baut der Client selbst auf; Inhalte und Passwörter sieht der Relay nicht.
+4. **Optional liefert der Relay Konfiguration aus**: Mail- und DAV-Konten, verschlüsselt mit einem Schlüssel aus dem Token des Clients, sowie versiegelte Remote-Wipe-Anweisungen.
+
+### Im Client
+
+![Secure Mailclient, Einstellungen → Relay: Adresse, Token, Verbindungsstatus und Vorschau der vom Relay gelieferten Konten](docs/bilder/client-relay-einstellungen.png)
+
+Im Client (Einstellungen → Relay) trägst du Adresse und Token ein. „Konfiguration laden“ zeigt vor dem Anwenden, welche Konten eingerichtet oder aktualisiert werden. So eingerichtete Einträge sind im Client schreibgeschützt.
+
+### Auf dem Server
+
+![Terminal: smc-relay token mit -seal legt einen Client an und verschlüsselt seine Konfiguration; Token unkenntlich gemacht](docs/bilder/terminal-token-seal.png)
+
+Ein Befehl legt einen neuen Client an und verschlüsselt gleich seine Konfiguration. Auf dem Relay liegen danach nur der Hash des Tokens und der verschlüsselte Block (Details unter [Client-Konfiguration ausliefern](#client-konfiguration-ausliefern)).
+
+Die Bilder zeigen ausschließlich Beispieldaten (`example.org`, `example.com`).
 
 ## Einrichten (Linux, systemd)
 
@@ -96,9 +119,9 @@ Hinter dem Load Balancer sehen alle Clients dieselbe IP:
 | `max_duration` | `24h` | Höchstdauer eines Tunnels |
 | `dial_timeout` | `10s` | TCP-Aufbau zum Ziel |
 | `auth_fail_per_minute` | 30 | fehlgeschlagene Anmeldungen je IP und Minute, danach 429 bis Minutenende; `0` = aus (hinter einem Reverse-Proxy dort begrenzen) |
-
 | `configs` | – | Token-Name → Datei mit der Client-Konfiguration (`GET /v1/config`, Schema in `PROTOCOL.md`) |
 | `wipe` | – | Token-Name → Umfang des Remote-Wipe: `managed` oder `all` (siehe unten); nicht zugleich in `configs` |
+| `wipe_files` | – | Token-Name → Datei mit der versiegelten Wipe-Anweisung (siehe unten) |
 
 Unbekannte Felder sind ein Fehler (Tippfehler fallen auf).
 
